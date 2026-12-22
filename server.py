@@ -115,6 +115,7 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"success": True})
             return
         if self.path != "/save":
+            self.discard_body()
             self.send_error(404)
             return
         try:
@@ -128,6 +129,17 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(500, {"success": False, "message": "Server error while saving."})
             return
         self.send_json(200, {"success": True, "filename": filename})
+
+    def discard_body(self):
+        """Read and drop the request body. Closing the connection with it
+        unread makes Windows reset the connection, and the client can lose
+        the response."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        if length > 0:
+            self.rfile.read(length)
 
     def start_prefetch(self):
         try:

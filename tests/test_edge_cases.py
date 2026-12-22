@@ -248,6 +248,20 @@ def test_prefetch_request_with_a_broken_body_uses_the_defaults(sandbox, live_ser
     assert calls == [(["Base_Set", "Jungle"], ["low"])]
 
 
+def test_unknown_post_always_gets_its_404(sandbox, live_server):
+    # The body must be read before replying, or Windows can reset the
+    # connection before the client sees the 404: about 3 requests in 100
+    # failed that way, so 300 tries all but guarantee catching it.
+    for _ in range(300):
+        assert live_server.post("/nope", {}).status == 404
+
+
+@pytest.mark.parametrize("length", ["abc", "0"])
+def test_unknown_post_with_an_odd_or_empty_length_is_404(sandbox, live_server, length):
+    response = live_server.request("POST", "/nope", headers={"Content-Length": length})
+    assert response.status == 404
+
+
 def test_running_server_py_serves_on_port_8000_until_ctrl_c(monkeypatch, capsys):
     started, logging_config = [], {}
 
