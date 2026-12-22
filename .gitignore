@@ -1,0 +1,21 @@
+# Machine-specific settings, such as where the card data lives
+/settings.local.json
+
+# The collection data lives in its own repository (card-collection-data),
+# never in this one.
+/data/
+
+# Card pictures and set indexes downloaded from TCGdex (re-downloaded on demand)
+/cache/
+
+# Scratch space
+/tmp/
+
+# Python bytecode, test cache and reports
+__pycache__/
+.pytest_cache/
+.coverage
+/reports/
+
+# Local Claude Code settings
+/.claude/settings.local.json

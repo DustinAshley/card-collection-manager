@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 280" preserveAspectRatio="xMidYMid slice">
+<!-- Generated: a blurred colorless wash with faint colorless motifs. -->
+<defs>
+<filter id="haze" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+<filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2"/></filter>
+<g id="m"><path d="M0-18L4-4L18 0L4 4L0 18L-4 4L-18 0L-4-4Z"/></g>
+</defs>
+<rect width="200" height="280" fill="#6c6f75"/>
+<g filter="url(#haze)">
+<ellipse cx="40" cy="60" rx="70" ry="60" fill="#d6d8dc" opacity=".75"/>
+<ellipse cx="170" cy="190" rx="70" ry="80" fill="#d6d8dc" opacity=".55"/>
+<ellipse cx="150" cy="40" rx="55" ry="45" fill="#55585e" opacity=".8"/>
+<ellipse cx="50" cy="240" rx="60" ry="50" fill="#55585e" opacity=".8"/>
+</g>
+<g filter="url(#soft)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".32">
+<use href="#m" transform="translate(36 79) rotate(-10) scale(0.74)"/><use href="#m" transform="translate(118 9) rotate(-8) scale(0.97)"/><use href="#m" transform="translate(98 226) rotate(15) scale(1.20)"/><use href="#m" transform="translate(142 63) rotate(29) scale(0.99)"/><use href="#m" transform="translate(209 10) rotate(-24) scale(1.09)"/><use href="#m" transform="translate(17 171) rotate(-5) scale(0.89)"/><use href="#m" transform="translate(207 181) rotate(5) scale(0.72)"/><use href="#m" transform="translate(129 155) rotate(-22) scale(1.02)"/><use href="#m" transform="translate(-8 5) rotate(13) scale(1.06)"/><use href="#m" transform="translate(17 247) rotate(-15) scale(0.87)"/><use href="#m" transform="translate(93 95) rotate(-17) scale(1.06)"/><use href="#m" transform="translate(165 221) rotate(29) scale(0.87)"/><use href="#m" transform="translate(134 277) rotate(17) scale(1.08)"/>
+</g>
+</svg>

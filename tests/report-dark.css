@@ -1,0 +1,35 @@
+/* Dark mode for reports/test-report.html (pytest-html), added with --css in pytest.ini.
+   Like the coverage report, it follows the system setting: dark when Windows
+   (or the browser) is set to dark, the normal light report otherwise. */
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; }
+
+  body { background: #1e1e1e; color: #aaa; }
+  h1, h2, p { color: #eee; }
+  a { color: #6cb6ff; }
+
+  #environment td { border-color: #333; }
+  #environment tr:nth-child(odd) { background-color: #262626; }
+
+  span.passed, .passed .col-result { color: #6ccf6c; }
+  span.skipped, span.xfailed, span.rerun,
+  .skipped .col-result, .xfailed .col-result, .rerun .col-result { color: #f0a848; }
+  span.error, span.failed, span.xpassed,
+  .error .col-result, .failed .col-result, .xpassed .col-result { color: #ff6b6b; }
+
+  #results-table { border-color: #333; color: #bbb; }
+  #results-table th, #results-table td { border-color: #333; }
+  #results-table tbody:hover td { background: #252525; }
+
+  .logwrapper, .logwrapper .logexpander { background-color: #141414; }
+  .logwrapper .logexpander:hover { color: #fff; border-color: #fff; }
+  .logwrapper .log { color: #ddd; border-color: #333; }
+  div.media { border-color: #333; }
+
+  .collapsible td:not(.col-links):hover::after,
+  #environment-header h2:hover::after,
+  #environment-header.collapsed h2:hover::after { color: #777; }
+
+  .filters button, .collapse button { color: #aaa; }
+  .filters button:hover, .collapse button:hover { color: #fff; }
+}

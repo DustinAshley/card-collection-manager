@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 280" preserveAspectRatio="xMidYMid slice">
+<!-- Generated: a blurred lightning wash with faint lightning motifs. -->
+<defs>
+<filter id="haze" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+<filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2"/></filter>
+<g id="m"><path d="M4-22L-8 2H1L-5 22L10-4H1Z"/></g>
+</defs>
+<rect width="200" height="280" fill="#8a6d12"/>
+<g filter="url(#haze)">
+<ellipse cx="40" cy="60" rx="70" ry="60" fill="#f5d84a" opacity=".75"/>
+<ellipse cx="170" cy="190" rx="70" ry="80" fill="#f5d84a" opacity=".55"/>
+<ellipse cx="150" cy="40" rx="55" ry="45" fill="#a8801a" opacity=".8"/>
+<ellipse cx="50" cy="240" rx="60" ry="50" fill="#a8801a" opacity=".8"/>
+</g>
+<g filter="url(#soft)" fill="none" stroke="#fff6c2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".32">
+<use href="#m" transform="translate(136 176) rotate(26) scale(0.80)"/><use href="#m" transform="translate(121 78) rotate(-2) scale(1.12)"/><use href="#m" transform="translate(209 259) rotate(0) scale(1.05)"/><use href="#m" transform="translate(1 -9) rotate(-12) scale(0.72)"/><use href="#m" transform="translate(-5 263) rotate(-19) scale(1.11)"/><use href="#m" transform="translate(2 98) rotate(-12) scale(1.15)"/><use href="#m" transform="translate(209 107) rotate(18) scale(1.17)"/><use href="#m" transform="translate(76 217) rotate(11) scale(1.19)"/><use href="#m" transform="translate(193 9) rotate(-4) scale(1.05)"/><use href="#m" transform="translate(146 255) rotate(28) scale(1.11)"/><use href="#m" transform="translate(46 153) rotate(-20) scale(1.23)"/><use href="#m" transform="translate(118 17) rotate(35) scale(0.78)"/><use href="#m" transform="translate(192 194) rotate(19) scale(0.74)"/>
+</g>
+</svg>

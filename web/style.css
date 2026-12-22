@@ -1,0 +1,2626 @@
+/* Card Collection Viewer */
+
+:root {
+    --bg: #1e1f22;
+    --surface: #2b2d31;
+    --surface-2: #35373c;
+    --surface-3: #404249;
+    --border: #45484f;
+    --text: #e8eaed;
+    --muted: #9aa0a6;
+    --accent: #4b7bec;
+    --accent-hover: #5d8af0;
+    --danger: #e5534b;
+    --success: #3fb950;
+    --changed: #e3b341;   /* uncommitted ("unpublished") changes */
+    --radius: 8px;
+    --sidebar-width: 250px;
+    --topbar-height: 56px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+}
+
+body {
+    font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.4;
+    background: var(--bg);
+    color: var(--text);
+}
+
+h1, h2, p {
+    margin: 0;
+}
+
+button {
+    font: inherit;
+    color: inherit;
+}
+
+.muted {
+    color: var(--muted);
+    font-weight: normal;
+}
+
+.visuallyHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+}
+
+/* ================= Sidebar ================= */
+
+#sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    width: var(--sidebar-width);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+}
+
+.sidebarHeader {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--topbar-height);
+    padding: 0 12px 0 18px;
+    border-bottom: 1px solid var(--border);
+    flex: none;
+}
+
+.appName {
+    font-weight: 600;
+}
+
+/* The set sort button sits after the title; settings (and the drawer's close
+   button) go to the far right. */
+#settingsLink {
+    margin-left: auto;
+}
+
+#settingsLink.active {
+    color: var(--text);
+    background: var(--surface-2);
+}
+
+/* Search every set: the box at the top of the sidebar. */
+.sidebarSearch {
+    position: relative;
+    flex: none;
+    padding: 10px 8px 2px;
+}
+
+.sidebarSearch .searchIcon {
+    position: absolute;
+    left: 18px;
+    top: 50%;
+    margin-top: 4px;     /* half the box's extra top padding */
+    transform: translateY(-50%);
+    display: grid;
+    color: var(--muted);
+    pointer-events: none;
+}
+
+.sidebarSearch .searchIcon svg {
+    width: 16px;
+    height: 16px;
+}
+
+#globalSearch {
+    width: 100%;
+    padding-left: 34px;
+}
+
+#sets {
+    overflow-y: auto;
+    padding: 8px;
+}
+
+.setButton {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    margin-bottom: 2px;
+    color: var(--text);
+    text-decoration: none;
+    border-radius: 6px;
+}
+
+.setName {
+    flex: 1;
+}
+
+/* A fixed-width slot, so names line up whether or not the set has a symbol
+   (TCGdex has none for Base Set). Inverted to white, like the tiles'. */
+.setSymbolSlot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 20px;
+    height: 18px;
+}
+
+.setSymbol {
+    max-width: 20px;
+    max-height: 18px;
+    object-fit: contain;
+    filter: invert(1);
+    opacity: .75;
+}
+
+.setButton:hover .setSymbol,
+.setButton.selected .setSymbol {
+    opacity: 1;
+}
+
+/* Yellow dot: the set has cards with uncommitted changes. */
+.setButton .changeDot {
+    display: none;
+}
+
+.setButton.hasChanges .changeDot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--changed);
+    flex: none;
+}
+
+.setButton:hover {
+    background: var(--surface-2);
+}
+
+.setButton.selected {
+    background: var(--accent);
+    color: white;
+}
+
+.setCount {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.setButton.selected .setCount {
+    color: rgba(255, 255, 255, .8);
+}
+
+/* "Overview" link above the sets, with a divider under it. */
+.homeButton {
+    margin-bottom: 8px;
+    position: relative;
+}
+
+.homeButton::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    bottom: -5px;
+    border-bottom: 1px solid var(--border);
+}
+
+#sidebarBackdrop {
+    display: none;
+}
+
+/* Menu/close buttons only appear when the sidebar is a drawer.
+   (.iconBtn prefix so this outranks the .iconBtn display rule.) */
+.iconBtn.menuBtn,
+.iconBtn.closeSidebar {
+    display: none;
+}
+
+/* ================= Main column ================= */
+
+#main {
+    margin-left: var(--sidebar-width);
+    min-width: 0;
+}
+
+#topBar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: var(--topbar-height);
+    padding: 0 20px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+}
+
+.titleBlock {
+    flex: 1;
+    min-width: 0;   /* lets the title shrink and truncate instead of wrapping */
+}
+
+#setTitle {
+    display: block;
+    font-size: 17px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Pager: one fixed-size group [ ‹ | 4 / 102 | › ] that never wraps. */
+.pager {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    height: 36px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    overflow: hidden;
+}
+
+.pagerBtn {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.pagerBtn:hover:not(:disabled) {
+    background: var(--surface-2);
+}
+
+.pagerBtn:disabled {
+    color: var(--surface-3);
+    cursor: default;
+}
+
+.pagerField {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.pagerField input {
+    width: 48px;
+    padding: 3px 4px;
+    text-align: right;
+    background: var(--bg);
+    -moz-appearance: textfield;
+}
+
+.pagerField input::-webkit-inner-spin-button,
+.pagerField input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+/* The set page has no card to step through. */
+body.onSetPage .pager {
+    display: none;
+}
+
+#viewer {
+    container-type: inline-size;   /* layout below responds to this width */
+    max-width: 1180px;
+    padding: 24px;
+}
+
+/* ================= Controls ================= */
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn:hover {
+    background: var(--surface-3);
+}
+
+.btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+}
+
+.btn.primary:hover {
+    background: var(--accent-hover);
+}
+
+.btn:disabled {
+    opacity: .5;
+    cursor: default;
+    pointer-events: none;
+}
+
+a.btn {
+    text-decoration: none;
+}
+
+.iconBtn {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.iconBtn:hover {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: var(--border);
+}
+
+.iconBtn.danger:hover {
+    color: var(--danger);
+    border-color: var(--danger);
+    background: rgba(229, 83, 75, .12);
+}
+
+input, select {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+}
+
+input:focus-visible,
+select:focus-visible,
+button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* ================= Uncommitted-change indicators ================= */
+
+.dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--changed);
+    flex: none;
+}
+
+.changeBadge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 10px;
+    padding: 3px 10px;
+    vertical-align: middle;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--changed);
+    background: rgba(227, 179, 65, .12);
+    border: 1px solid rgba(227, 179, 65, .45);
+    border-radius: 999px;
+}
+
+.changeBadge[hidden] {
+    display: none;
+}
+
+/* ================= Set page ================= */
+
+.backLink {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin: -6px 0 12px -4px;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 14px;
+}
+
+.backLink:hover {
+    color: var(--text);
+}
+
+/* A card opened from search: "Results for …" and "All … cards" side by side. */
+.backLinks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 18px;
+}
+
+.backLinks .backLink svg {
+    flex: none;
+}
+
+.backLinks .backLink:first-child svg {
+    width: 15px;
+    height: 15px;
+    margin-right: 4px;
+}
+
+/* Search results' list view: the set column. */
+.setTable .setCell {
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.setHeader {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.setHeader h1 {
+    font-size: 28px;
+    line-height: 1.2;
+}
+
+.viewToggle {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.viewToggle button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--surface);
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.viewToggle button + button {
+    border-left: 1px solid var(--border);
+}
+
+.viewToggle button:hover {
+    color: var(--text);
+}
+
+.viewToggle button.active {
+    background: var(--surface-3);
+    color: var(--text);
+}
+
+.progress {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+    margin-bottom: 16px;
+}
+
+.progress > div {
+    height: 100%;
+    background: var(--success);
+}
+
+.statRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+
+.stat {
+    display: flex;
+    flex-direction: column;
+    min-width: 92px;
+    padding: 8px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.statValue {
+    font-size: 20px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.statValue .muted {
+    font-size: 14px;
+}
+
+.statLabel {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.statChanged {
+    border-color: rgba(227, 179, 65, .45);
+}
+
+.statChanged .statValue {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--changed);
+}
+
+/* ---- Filters ---- */
+
+.filterBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.segmented {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.segmented button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--surface);
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.segmented button + button {
+    border-left: 1px solid var(--border);
+}
+
+.segmented button:hover {
+    color: var(--text);
+}
+
+.segmented button.active {
+    background: var(--accent);
+    color: white;
+}
+
+.filterCount {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--text);
+}
+
+.segmented button.active .filterCount {
+    background: rgba(255, 255, 255, .22);
+    color: white;
+}
+
+#filtersToggle.hasActive {
+    border-color: var(--accent);
+}
+
+#filtersToggle .filterCount[hidden] {
+    display: none;
+}
+
+/* Filters panel: one matrix per kind (Version, Condition). Each value is a
+   column, so its "Has" checkbox sits directly above its "Doesn't have" one.
+   Cells are placed by --c (column) and --r (row), set in app.js. */
+.filterPanel {
+    display: grid;
+    gap: 12px;
+    margin: 4px 0 10px;
+    padding: 4px 16px 8px;
+}
+
+.filterPanel[hidden] {
+    display: none;
+}
+
+.fpMatrix {
+    display: grid;
+    grid-template-columns: 180px repeat(var(--n), minmax(78px, 1fr));
+}
+
+.fpMatrix + .fpMatrix {
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+}
+
+.fpCell {
+    grid-column: var(--c);
+    grid-row: var(--r);
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding: 8px;
+}
+
+.fpTitle {
+    font-weight: 600;
+}
+
+/* Value names across the top, e.g. "■ 1st Edition" */
+.fpHead {
+    justify-content: center;
+    gap: 6px;
+    font-size: 13px;
+    text-align: center;
+}
+
+.fpRowLabel {
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.fpRowLabel,
+.fpCheck {
+    border-top: 1px solid var(--border);
+}
+
+.fpCheck {
+    justify-content: center;
+    cursor: pointer;
+}
+
+.fpCheck:hover {
+    background: var(--surface-2);
+}
+
+.fpCheck input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+}
+
+/* Checked: green tint under Has, red tint under Doesn't have. */
+.fpCheck.has input   { accent-color: var(--success); }
+.fpCheck.lacks input { accent-color: var(--danger); }
+.fpCheck.has.checked   { background: rgba(63, 185, 80, .16); }
+.fpCheck.lacks.checked { background: rgba(229, 83, 75, .16); }
+
+.segmented.small button {
+    padding: 3px 9px;
+    font-size: 12px;
+}
+
+/* Narrow: flip the matrix, so values become rows and Has / Doesn't have
+   become two columns. */
+@container (max-width: 600px) {
+    .fpMatrix {
+        grid-template-columns: 1fr auto auto;
+    }
+
+    .fpCell {
+        grid-column: var(--r);
+        grid-row: var(--c);
+    }
+
+    .fpHead {
+        justify-content: flex-start;
+        text-align: left;
+        border-top: 1px solid var(--border);
+    }
+
+    .fpRowLabel {
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+        border-top: none;
+        text-align: center;
+    }
+}
+
+.condSwatch {
+    display: inline-block;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    padding: 0;
+}
+
+/* The condition pill colors, as a solid dot */
+.condSwatch.cond-mint      { background: #7ee2a8; }
+.condSwatch.cond-near-mint { background: #81e6d9; }
+.condSwatch.cond-excellent { background: #a8c1f7; }
+.condSwatch.cond-good      { background: #f0c674; }
+.condSwatch.cond-played    { background: #f6a96b; }
+.condSwatch.cond-damaged   { background: #f19a95; }
+
+/* ---- Version cards: small colored cards with the copy count on top ---- */
+
+.vcard {
+    display: inline-grid;
+    place-items: center;
+    width: 19px;
+    height: 26px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    color: white;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, .35);
+    font-variant-numeric: tabular-nums;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25);
+    flex: none;
+}
+
+/* Without a number: a color key, in legends, labels and pills. */
+.vcard.swatch {
+    width: 10px;
+    height: 14px;
+    border-radius: 2px;
+    margin-right: 6px;
+    vertical-align: -2px;
+}
+
+.fpHead .flag.inline {
+    margin-right: 0;
+}
+
+.fpHead .vcard.swatch,
+.legendItem .vcard.swatch {
+    margin-right: 0;
+}
+
+.v-normal  { background: #4f86e8; }
+.v-first   { background: #9b6cf0; }
+.v-special { background: #dd5598; }
+.v-promo   { background: #e8792e; }
+.v-other   { background: #6e7681; }
+
+.vcards {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 4px;
+}
+
+.listVariants {
+    justify-content: flex-end;
+}
+
+/* ---- Language flags ---- */
+
+/* Round flag. In a .variant it sits on top of the count card, overlapping
+   its top edge; the ring in the panel color separates the two. */
+.flag {
+    position: relative;
+    z-index: 1;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--surface-3);
+    box-shadow: 0 0 0 1.5px var(--surface);
+}
+
+.flag svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.flagCode {
+    font-size: 7px;
+    font-weight: 700;
+    color: var(--text);
+}
+
+/* Inline next to text (legend, card page language column). */
+.flag.inline {
+    width: 13px;
+    height: 13px;
+    margin-right: 6px;
+    vertical-align: -2px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .25);
+}
+
+.legendItem .flag.inline {
+    margin-right: 0;
+}
+
+/* Flag over count card: one per version + language. */
+.variant {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.variant .flag {
+    margin-bottom: -5px;
+}
+
+.legendDivider {
+    width: 1px;
+    height: 14px;
+    background: var(--border);
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    margin-left: auto;
+}
+
+.legendItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+}
+
+.legendNote {
+    font-style: italic;
+}
+
+#cardSearch {
+    flex: 1;
+    min-width: 180px;
+    max-width: 320px;
+    margin-left: auto;
+}
+
+.resultsLine {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    min-height: 28px;
+    margin-bottom: 10px;
+    font-size: 13px;
+}
+
+.linkBtn {
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--accent-hover);
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.linkBtn:hover {
+    text-decoration: underline;
+}
+
+.linkBtn[hidden] {
+    display: none;
+}
+
+/* Narrow: search takes its own full-width row. */
+@container (max-width: 640px) {
+    #cardSearch {
+        flex-basis: 100%;
+        max-width: none;
+        margin-left: 0;
+        order: -1;
+    }
+}
+
+/* ---- Grid view ---- */
+
+.cardGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+}
+
+.tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 104px;
+    padding: 10px 12px;
+    color: var(--text);
+    text-decoration: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.tile:hover {
+    border-color: var(--accent);
+    background: var(--surface-2);
+}
+
+.tile.unowned {
+    background: transparent;
+    border-style: dashed;
+    color: var(--muted);
+}
+
+.tile.lastVisited,
+.setTable tr.lastVisited td {
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.tileTop {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.tileTop .dot {
+    margin-left: auto;
+}
+
+.printedNo {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.tileName {
+    flex: 1;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.tile.unowned .tileName {
+    font-weight: 500;
+}
+
+.tileBottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 13px;
+}
+
+.errorText {
+    color: var(--danger);
+    font-weight: 500;
+}
+
+.faint {
+    color: var(--surface-3);
+}
+
+/* Grid tiles shaped like a card: the artwork in a frame on top, and your
+   collection details where the card's own text would be. */
+.cardGrid:not(.galleryGrid) {
+    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+    gap: 12px;
+}
+
+@media (max-width: 520px) {
+    .cardGrid:not(.galleryGrid) {
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 8px;
+    }
+}
+
+/* A yellow border like the real cards, and a hazy background patterned
+   after the card's element (web/patterns/*.svg, picked in tileElement()). */
+.artTile {
+    --pattern: url(patterns/trainer.svg);
+    --card-border: #e8c53a;
+    gap: 8px;
+    padding: 6px 6px 8px;
+    background: var(--pattern) center / cover, var(--surface);
+    border: 5px solid var(--card-border);
+    border-radius: 10px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+}
+
+.artTile:hover {
+    --card-border: #f7dc6a;
+    background: var(--pattern) center / cover, var(--surface);
+}
+
+/* ---- 3D hover (driven by the tilt code in app.js) ----
+   --nx / --ny: cursor offset from the centre, -1..1
+   --rx / --ry: the tilt; --pop: 0 at rest, 1 fully popped out
+   --dx / --dy: nudge that keeps a popped edge tile inside the view
+   (No filter on these tiles: it would flatten the 3D.) */
+.artTile {
+    position: relative;
+    transform-style: preserve-3d;
+}
+
+.artTile.tilting {
+    z-index: 5;
+    transform:
+        translate(var(--dx, 0px), var(--dy, 0px))
+        perspective(700px)
+        rotateX(var(--rx, 0deg))
+        rotateY(var(--ry, 0deg))
+        scale(calc(1 + .1 * var(--pop, 0)));
+    box-shadow:
+        calc(var(--nx, 0) * -10px) calc(8px + var(--ny, 0) * -10px) calc(6px + 18px * var(--pop, 0))
+        rgba(0, 0, 0, calc(.45 + .2 * var(--pop, 0)));
+}
+
+/* The art sits "behind" its window: it slides against the tilt, and is
+   zoomed a touch so the slide never shows the edge of the art. */
+.artTile.tilting .artCrop img {
+    transform-origin: calc((var(--l) + var(--w) / 2) * 1%) calc((var(--t) + var(--h) / 2) * 1%);
+    transform:
+        translate(calc(var(--nx, 0) * -6px), calc(var(--ny, 0) * -6px))
+        scale(calc(1 + .1 * var(--pop, 0)));
+}
+
+/* The text panel is raised off the card; the counter-scale cancels the
+   perspective growth so it only shows as depth when the card tilts. Its
+   shadow falls on the card on the side away from the cursor. */
+.artTile.tilting .tileBody {
+    transform:
+        translateZ(calc(1px + 18px * var(--pop, 0)))
+        scale(calc(1 - .0257 * var(--pop, 0)));
+    box-shadow:
+        inset 0 0 0 1px rgba(255, 255, 255, .06),
+        calc(var(--nx, 0) * -7px) calc(var(--ny, 0) * -7px) 8px rgba(0, 0, 0, calc(.55 * var(--pop, 0)));
+}
+
+/* The panel's contents stand a little above the panel itself: text by 6px,
+   the count chips by 10px. Each counter-scales like the panel so it only
+   shows as depth when tilting, and casts a faint shadow away from the
+   cursor. (The divider line stays printed on the panel.) */
+.artTile.tilting .tileBody,
+.artTile.tilting .tileCollection,
+.artTile.tilting .tileCounts {
+    transform-style: preserve-3d;
+}
+
+.artTile.tilting .tileName,
+.artTile.tilting .tileTop,
+.artTile.tilting .tileStats,
+.artTile.tilting .tileCounts > .muted {
+    transform: translateZ(calc(6px * var(--pop, 0))) scale(calc(1 - .0086 * var(--pop, 0)));
+    text-shadow: calc(var(--nx, 0) * -2px) calc(var(--ny, 0) * -2px) 3px rgba(0, 0, 0, calc(.8 * var(--pop, 0)));
+}
+
+.artTile.tilting .vcards {
+    transform: translateZ(calc(10px * var(--pop, 0))) scale(calc(1 - .0143 * var(--pop, 0)));
+    filter: drop-shadow(calc(var(--nx, 0) * -3px) calc(var(--ny, 0) * -3px) 2px rgba(0, 0, 0, calc(.6 * var(--pop, 0))));
+}
+
+/* The set symbol stands up with the count chips. Its filter repeats the
+   white inversion (see .tileSymbol), then adds the same shadow. */
+.artTile.tilting .tileSymbol {
+    transform: translateZ(calc(10px * var(--pop, 0))) scale(calc(1 - .0143 * var(--pop, 0)));
+    filter: invert(1) drop-shadow(calc(var(--nx, 0) * -3px) calc(var(--ny, 0) * -3px) 2px rgba(0, 0, 0, calc(.6 * var(--pop, 0))));
+}
+
+/* In 3D, pieces in the same plane as the tile's background can be drawn
+   under it, so lift each a hair: frame, then glare, then text panel. */
+.artTile.tilting .artFrame {
+    transform: translateZ(.5px);
+}
+
+.artTile.tilting::after {
+    transform: translateZ(.75px);
+}
+
+/* A soft glare that follows the cursor across the card. */
+.artTile::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: inherit;
+    background: radial-gradient(
+        circle at calc(50% + var(--nx, 0) * 50%) calc(50% + var(--ny, 0) * 50%),
+        rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 60%);
+    opacity: var(--pop, 0);
+    pointer-events: none;
+}
+
+.element-grass     { --pattern: url(patterns/grass.svg); }
+.element-fire      { --pattern: url(patterns/fire.svg); }
+.element-water     { --pattern: url(patterns/water.svg); }
+.element-lightning { --pattern: url(patterns/lightning.svg); }
+.element-psychic   { --pattern: url(patterns/psychic.svg); }
+.element-fighting  { --pattern: url(patterns/fighting.svg); }
+.element-darkness  { --pattern: url(patterns/darkness.svg); }
+.element-metal     { --pattern: url(patterns/metal.svg); }
+.element-colorless { --pattern: url(patterns/colorless.svg); }
+.element-fairy     { --pattern: url(patterns/fairy.svg); }
+.element-dragon    { --pattern: url(patterns/dragon.svg); }
+.element-trainer   { --pattern: url(patterns/trainer.svg); }
+
+/* Cards you don't own: a faded border, and the pattern dimmed right down. */
+.artTile.unowned {
+    --card-border: #6e6542;
+    background:
+        linear-gradient(rgba(30, 31, 34, .78), rgba(30, 31, 34, .78)),
+        var(--pattern) center / cover;
+    border-style: solid;
+    box-shadow: none;
+}
+
+.artTile.unowned:hover {
+    --card-border: #a8954f;
+    background:
+        linear-gradient(rgba(30, 31, 34, .5), rgba(30, 31, 34, .5)),
+        var(--pattern) center / cover;
+    filter: none;
+}
+
+.tileBody {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 0 2px;
+}
+
+/* The details sit in a dark panel, like a card's text box, so they stay
+   readable over the pattern. */
+.artTile .tileBody {
+    padding: 6px 7px 7px;
+    background: rgba(22, 23, 26, .72);
+    border-radius: 5px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+}
+
+.artTile.unowned .tileBody {
+    background: rgba(22, 23, 26, .45);
+}
+
+.artTile .tileTop,
+.artTile .tileStats {
+    color: #b9bcc2;
+}
+
+.artTile .tileName {
+    flex: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tileRarity {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* "#10 · Rare · Base Set": when space runs out, the set name gives way first. */
+.artTile .tileTop {
+    min-width: 0;
+}
+
+.artTile .tileNo,
+.artTile .printedNo,
+.artTile .tileRarity,
+.artTile .tileTop .dot {
+    flex: none;
+}
+
+.tileSet {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tileRarity::before,
+.tileSet::before {
+    content: "·";
+    margin-right: 6px;
+}
+
+.tileCollection {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+}
+
+/* Count chips (or "Not owned") on the left, the set symbol on the right,
+   sitting above "Best: …". */
+.tileCounts {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+}
+
+/* TCGdex's symbols are black on transparent: invert them to white so they
+   read on the dark text panel. */
+.tileSymbol {
+    flex: none;
+    max-width: 26px;
+    max-height: 20px;
+    object-fit: contain;
+    filter: invert(1);
+    opacity: .85;
+}
+
+.tileStats {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+/* The art window: a metallic frame around the cropped artwork. */
+.artFrame {
+    position: relative;
+    padding: 3px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #c9ccd1, #7d828a 45%, #e3e5e8 60%, #8a8f97);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+}
+
+/* The crop: a fixed-shape window (1.55 : 1) showing part of the picture.
+   --l / --t are where the art starts and --w / --h its size, all in percent
+   of the whole card. Measured on WotC and e-Card era cards. */
+.artCrop {
+    --l: 10; --t: 12; --w: 80; --h: 37;     /* Pokémon: the big art box */
+    position: relative;
+    aspect-ratio: 1.55;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .5);
+}
+
+.artCrop.art-trainer { --l: 22.4; --t: 23.5; --w: 55.2; --h: 25.5; }   /* art under the name bar */
+.artCrop.art-energy  { --l: 15;   --t: 45;   --w: 70;   --h: 32.4; }   /* the big symbol */
+.artCrop.art-special-energy { --l: 15; --t: 35; --w: 70; --h: 32.4; }   /* symbol above the text box */
+
+.artCrop img {
+    position: absolute;
+    left: calc(var(--l) / var(--w) * -100%);
+    top: calc(var(--t) / var(--h) * -100%);
+    width: calc(100% / var(--w) * 100);
+    height: calc(100% / var(--h) * 100);
+    max-width: none;
+}
+
+.artCrop::after {      /* a thin dark rim so the art sits inside the frame */
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 6px rgba(0, 0, 0, .35);
+    pointer-events: none;
+}
+
+.tile.unowned .artFrame {
+    background: var(--surface-3);
+    box-shadow: none;
+}
+
+.tile.unowned .artCrop img {
+    filter: grayscale(1);
+    opacity: .4;
+}
+
+.tile.unowned:hover .artCrop img {
+    filter: none;
+    opacity: .85;
+}
+
+.artFrame.noImage {
+    background: transparent;
+    border: 1px dashed var(--border);
+    box-shadow: none;
+}
+
+.artFrame.noImage img {
+    display: none;
+}
+
+.artFrame.noImage .noImageNote {
+    display: grid;
+    position: absolute;
+    inset: 0;
+    place-items: center;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* ---- Small pictures (grid tiles and list rows) ---- */
+
+.cardImage.mini {
+    flex-shrink: 0;
+}
+
+.cardImage.mini.noImage .noImageNote {
+    display: none;        /* too small for text; the dashed outline says it */
+}
+
+.tile.unowned .cardImage.mini img,
+.setTable tr.unowned .cardImage.mini img {
+    filter: grayscale(1);
+    opacity: .4;
+}
+
+.tile.unowned:hover .cardImage.mini img,
+.setTable tr.unowned:hover .cardImage.mini img {
+    filter: none;
+    opacity: .85;
+}
+
+.setTable .thumbCell {
+    width: 1%;
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
+
+.setTable .thumbCell .cardImage.mini {
+    width: 30px;
+}
+
+.srOnly {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+/* ---- Images view ---- */
+
+.galleryGrid {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.galleryTile {
+    min-height: 0;
+    padding: 8px;
+}
+
+.galleryTile .tileTop {
+    align-items: baseline;
+    font-size: 13px;
+}
+
+.galleryTile .tileNo {
+    flex-shrink: 0;
+}
+
+.galleryTile .tileName {
+    overflow: hidden;
+    color: var(--text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.galleryTile.unowned .tileName {
+    color: var(--muted);
+}
+
+/* Search results mix sets, so gallery tiles name theirs. */
+.gallerySet {
+    margin-top: -4px;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Cards you don't own are greyed out, so owned ones stand out. */
+.galleryTile.unowned .cardImage img {
+    filter: grayscale(1);
+    opacity: .4;
+}
+
+.galleryTile.unowned:hover .cardImage img {
+    filter: none;
+    opacity: .85;
+}
+
+/* ---- Card pictures (set page thumbnails and the card page) ---- */
+
+.cardImage {
+    position: relative;
+    aspect-ratio: 245 / 342;            /* a real card's proportions */
+    overflow: hidden;
+    border-radius: 4.5% / 3.3%;
+    background: var(--surface-2);
+}
+
+.cardImage img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.noImageNote {
+    display: none;
+}
+
+.cardImage.noImage {
+    border: 1px dashed var(--border);
+    background: transparent;
+}
+
+.cardImage.noImage img {
+    display: none;
+}
+
+.cardImage.noImage .noImageNote {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* ---- List view ---- */
+
+.setListPanel {
+    container-type: inline-size;
+    padding: 0;
+    overflow: hidden;
+}
+
+.setTable {
+    border-style: hidden;   /* outer border comes from the panel */
+}
+
+.setTable tbody tr {
+    cursor: pointer;
+}
+
+.setTable tbody tr:hover td {
+    background: var(--surface-2);
+}
+
+.setTable .num {
+    width: 1%;
+    white-space: nowrap;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.setTable .nameCell a {
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.setTable .nameCell .dot {
+    margin-left: 8px;
+}
+
+.setTable tr.unowned .nameCell a {
+    color: var(--muted);
+    font-weight: 500;
+}
+
+.setTable .copiesCell {
+    font-weight: 700;
+    color: #7ee2a8;
+}
+
+@container (max-width: 560px) {
+    .setTable .hideNarrow {
+        display: none;
+    }
+}
+
+/* ================= Home page ================= */
+
+.sectionTitle {
+    margin: 24px 0 10px;
+    font-size: 17px;
+    font-weight: 600;
+}
+
+.homeTable .ownedCell {
+    white-space: nowrap;
+}
+
+@container (max-width: 560px) {
+    .homeTable .miniBar {
+        display: none;   /* keep the Copies column on screen */
+    }
+}
+
+.ownedText {
+    display: inline-block;
+    min-width: 72px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Small inline progress bar (owned share, cached pictures). */
+.miniBar {
+    display: inline-block;
+    width: 90px;
+    height: 6px;
+    vertical-align: middle;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+}
+
+.miniBar > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width .4s ease;
+}
+
+.miniBar.complete > span {
+    background: var(--success);
+}
+
+.miniBar.thin {
+    height: 4px;
+}
+
+/* Set totals run to three or four digits: let the colored card widen. */
+.homeTable td .vcard {
+    width: auto;
+    min-width: 26px;
+    padding: 0 6px;
+}
+
+.langCounts {
+    display: inline-flex;
+    gap: 10px;
+    white-space: nowrap;
+}
+
+.langCount {
+    display: inline-flex;
+    align-items: center;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* ---- Picture cache ---- */
+
+.cachePanel {
+    container-type: inline-size;
+}
+
+.cacheSummary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.cacheStats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    color: var(--muted);
+}
+
+.cacheStats strong {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.cacheControls {
+    display: flex;
+    gap: 8px;
+}
+
+.btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.cacheNote {
+    margin-top: 10px;
+    font-size: 13px;
+}
+
+.prefetchJob {
+    margin-top: 14px;
+    padding: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.prefetchJob.running {
+    border-color: var(--accent);
+}
+
+.prefetchHead {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+.prefetchJob .progress {
+    margin-bottom: 8px;
+    background: var(--surface-3);
+}
+
+.prefetchJob .progress > div {
+    background: var(--accent);
+    transition: width .4s ease;
+}
+
+.prefetchCounts {
+    font-size: 13px;
+}
+
+/* Per-set table beside the recent downloads; stacked when narrow. */
+.cacheColumns {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 16px;
+    margin-top: 16px;
+    align-items: start;
+}
+
+@container (max-width: 860px) {
+    .cacheColumns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.cacheTable {
+    border: 1px solid var(--border);
+}
+
+.cacheTable tbody tr {
+    cursor: default;
+}
+
+.cacheCell {
+    white-space: nowrap;
+}
+
+.cacheCount {
+    margin-left: 8px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+.iconBtn.small {
+    width: 28px;
+    height: 28px;
+}
+
+.iconBtn.small svg {
+    width: 16px;
+    height: 16px;
+}
+
+.iconBtn:disabled {
+    opacity: .35;
+    cursor: default;
+    pointer-events: none;
+}
+
+.recentDownloads h3 {
+    margin-bottom: 8px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.recentDownloads ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+}
+
+.recentDownloads li {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.recentDownloads li:last-child {
+    border-bottom: none;
+}
+
+.recentTime {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.recentDownloads a {
+    color: var(--text);
+    white-space: nowrap;
+}
+
+.recentName {
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.recentSize {
+    color: var(--muted);
+}
+
+.recentInfo {
+    grid-column: 2 / -1;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ================= Settings and set selection ================= */
+
+.settingsRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+}
+
+.settingsRow h2 {
+    margin-bottom: 4px;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.importJob {
+    margin: 0 0 16px;
+}
+
+.importJob .prefetchHead {
+    align-items: center;
+}
+
+.importJob .prefetchHead strong {
+    margin-right: auto;
+}
+
+.importList {
+    max-height: 220px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+    font-size: 14px;
+}
+
+.importList li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 5px 4px;
+    border-top: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+}
+
+.importList a {
+    color: var(--text);
+}
+
+.yearFilter {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.seriesGroup {
+    margin-top: 20px;
+}
+
+.seriesHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin-bottom: 8px;
+}
+
+.seriesHead h2 {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.seriesHead .muted {
+    font-size: 13px;
+}
+
+.setPicker {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+    gap: 8px;
+}
+
+.pickTile {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+}
+
+.pickTile:hover {
+    background: var(--surface-2);
+}
+
+.pickTile:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.pickTile.checked {
+    background: rgba(75, 123, 236, .16);
+    border-color: var(--accent);
+}
+
+.pickTile input {
+    flex: none;
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: inherit;
+}
+
+/* Already in the collection (checked and locked), or nothing to import. */
+.pickTile.imported,
+.pickTile.unavailable {
+    background: transparent;
+    cursor: default;
+}
+
+.pickTile.unavailable {
+    border-style: dashed;
+    color: var(--muted);
+}
+
+.pickTile .setSymbolSlot {
+    width: 26px;
+    height: 22px;
+}
+
+.pickTile .setSymbol {
+    max-width: 26px;
+    max-height: 22px;
+}
+
+.pickText {
+    display: grid;
+    min-width: 0;
+}
+
+.pickName {
+    overflow-wrap: anywhere;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.pickInfo {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.pickBadge {
+    color: #7ee2a8;
+}
+
+/* What's selected, always in reach at the bottom of the window. */
+.importBar {
+    position: sticky;
+    bottom: 12px;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-top: 20px;
+    padding: 10px 12px 10px 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .4);
+}
+
+.importBar .btn {
+    margin-left: auto;
+}
+
+/* ================= Card view ================= */
+
+.cardHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.cardHeader h1 {
+    font-size: 28px;
+    line-height: 1.2;
+}
+
+.subtitle {
+    margin-top: 4px;
+    color: var(--muted);
+}
+
+.ownedBadge {
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.ownedBadge.owned {
+    color: #7ee2a8;
+    background: rgba(63, 185, 80, .14);
+    border: 1px solid rgba(63, 185, 80, .45);
+}
+
+.ownedBadge.missing {
+    color: var(--muted);
+    border: 1px dashed var(--border);
+}
+
+/* Picture on the left (sticky while you scroll), everything else beside it;
+   on narrow screens the picture sits on top. */
+.cardMain {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.cardArt {
+    display: block;
+    justify-self: center;
+    width: min(260px, 72%);
+    border-radius: 4.5% / 3.3%;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+}
+
+.cardArt:has(.noImage) {
+    pointer-events: none;   /* nothing to open */
+    box-shadow: none;
+}
+
+/* Narrow screens: a missing picture shrinks to a slim note, not an empty card. */
+.cardArt:has(.noImage) .cardImage {
+    aspect-ratio: auto;
+    height: 40px;
+    border-radius: var(--radius);
+}
+
+@container (min-width: 760px) {
+    .cardMain {
+        grid-template-columns: clamp(220px, 28%, 320px) minmax(0, 1fr);
+    }
+
+    .cardArt {
+        position: sticky;
+        top: calc(var(--topbar-height) + 16px);
+        width: 100%;
+    }
+
+    .cardArt:has(.noImage) .cardImage {
+        aspect-ratio: 245 / 342;
+        height: auto;
+        border-radius: 4.5% / 3.3%;
+    }
+}
+
+/* Collection on top at full width; Details and Attacks underneath,
+   side by side when there's room for two ~340px columns, else stacked. */
+.layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);   /* never wider than the screen */
+    gap: 16px;
+}
+
+.infoGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+    gap: 16px;
+    align-items: start;
+}
+
+.panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+}
+
+.panel > h2,
+.panelHeader h2 {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.panel > h2 {
+    margin-bottom: 12px;
+}
+
+.panelHeader {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.panelHeader .muted {
+    margin-left: 6px;
+    font-size: 13px;
+}
+
+.emptyNote {
+    color: var(--muted);
+    padding: 12px 0 4px;
+}
+
+/* ---- Tables: plain bordered tables ---- */
+
+.dataTable {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.dataTable th,
+.dataTable td {
+    border: 1px solid var(--border);
+    padding: 7px 10px;
+    text-align: left;
+    vertical-align: middle;
+}
+
+.dataTable th {
+    background: var(--surface-2);
+    font-weight: 600;
+}
+
+.detailsTable th {
+    width: 128px;
+    color: var(--muted);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.tableScroll {
+    overflow-x: auto;
+}
+
+/* The collection panel is a size container, so its table can switch to a
+   compact layout based on the panel's own width (see bottom of this group). */
+.collectionPanel {
+    container-type: inline-size;
+}
+
+.collectionTable thead th {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--muted);
+}
+
+.collectionTable tbody tr:hover td {
+    background: rgba(255, 255, 255, .03);
+}
+
+.collectionTable .num {
+    width: 56px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.collectionTable .actions {
+    width: 84px;
+    text-align: center;
+    white-space: nowrap;
+    padding: 3px 6px;
+}
+
+.note {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+/* Narrow panel: each copy becomes a compact two-line row
+     [Condition]  ×2                 [edit][delete]
+     English · 1st Edition                                  */
+@container (max-width: 480px) {
+    .collectionTable,
+    .collectionTable tbody {
+        display: block;
+    }
+
+    .collectionTable thead {
+        display: none;
+    }
+
+    /* Each row flows like text: line 1 = condition, quantity, buttons;
+       a full-width spacer (::after) breaks to line 2 = language · version. */
+    .collectionTable tr {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        row-gap: 2px;
+        padding: 10px 2px;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .collectionTable tr:last-child {
+        border-bottom: none;
+    }
+
+    .collectionTable tr::after {
+        content: "";
+        order: 4;
+        flex-basis: 100%;
+    }
+
+    .collectionTable td {
+        border: none;
+        padding: 0;
+        width: auto;
+        text-align: left;
+    }
+
+    .collectionTable .c-cond { order: 1; }
+
+    .collectionTable .c-qty {
+        order: 2;
+        width: auto;
+        text-align: left;
+        margin-left: 8px;
+        font-weight: 600;
+    }
+
+    .collectionTable .c-qty::before {
+        content: "× ";
+    }
+
+    .collectionTable .c-act {
+        order: 3;
+        margin-left: auto;
+    }
+
+    .collectionTable .c-lang {
+        order: 5;
+        padding-left: 2px;
+        color: var(--muted);
+    }
+
+    .collectionTable .c-ver {
+        order: 6;
+        color: var(--muted);
+    }
+
+    .collectionTable .c-ver::before {
+        content: "· ";
+        margin-left: 5px;
+    }
+
+    .collectionTable .c-ver .note {
+        display: inline;
+        margin-left: 4px;
+    }
+
+    .collectionTable .c-ver .note::before {
+        content: "(";
+    }
+
+    .collectionTable .c-ver .note::after {
+        content: ")";
+    }
+}
+
+/* ---- Condition pills ---- */
+
+.condition {
+    display: inline-block;
+    font-size: 13px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    white-space: nowrap;
+}
+
+.cond-mint      { background: rgba(46, 160, 67, .2);  color: #7ee2a8; }
+.cond-near-mint { background: rgba(56, 178, 172, .2); color: #81e6d9; }
+.cond-excellent { background: rgba(75, 123, 236, .2); color: #a8c1f7; }
+.cond-good      { background: rgba(214, 158, 46, .2); color: #f0c674; }
+.cond-played    { background: rgba(221, 107, 32, .2); color: #f6a96b; }
+.cond-damaged   { background: rgba(229, 83, 75, .2);  color: #f19a95; }
+
+/* ---- Energy markers and type chips ---- */
+
+.energy {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin-right: 3px;
+    border-radius: 50%;
+    font-size: 11px;
+    font-weight: 700;
+    color: #1e1f22;
+    background: #c9c9c9;
+}
+
+.typeChip {
+    display: inline-block;
+    padding: 1px 9px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e1f22;
+    background: #c9c9c9;
+}
+
+.modValue {
+    margin: 0 8px 0 2px;
+    font-variant-numeric: tabular-nums;
+}
+
+.energy-grass     { background: #5fbf5f; }
+.energy-fire      { background: #f0703c; }
+.energy-water     { background: #4fa3e6; }
+.energy-lightning { background: #f5d33c; }
+.energy-psychic   { background: #b07ad9; }
+.energy-fighting  { background: #c4854c; }
+.energy-colorless { background: #d9d9d9; }
+.energy-darkness  { background: #6b6f80; color: #fff; }
+.energy-metal     { background: #a7b1bd; }
+.energy-fairy     { background: #ec8fc0; }
+.energy-dragon    { background: #c9a53b; }
+
+/* ---- Attacks / card text ---- */
+
+.move {
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+}
+
+.move:first-of-type {
+    border-top: none;
+    padding-top: 0;
+}
+
+.moveHead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.cost {
+    display: inline-flex;
+    flex: none;
+}
+
+.moveName {
+    font-weight: 600;
+    flex: 1;
+}
+
+.damage {
+    font-size: 17px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.abilityTag {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    padding: 2px 7px;
+    border-radius: 4px;
+    color: #f6a96b;
+    background: rgba(221, 107, 32, .18);
+    white-space: nowrap;
+}
+
+.moveText {
+    margin-top: 6px;
+    color: #c7cacf;
+    line-height: 1.5;
+}
+
+.panel > .moveText + .moveText {
+    margin-top: 10px;
+}
+
+.emptyState {
+    text-align: center;
+    padding: 40px 18px;
+}
+
+.emptyState p {
+    margin-top: 8px;
+}
+
+/* ================= Modal ================= */
+
+#modalBackdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    padding: 16px;
+    background: rgba(0, 0, 0, .6);
+    justify-content: center;
+    align-items: center;
+}
+
+body.modalOpen #modalBackdrop {
+    display: flex;
+}
+
+#modal {
+    width: 100%;
+    max-width: 380px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+
+#importDialog {
+    width: calc(100% - 32px);
+    max-width: 440px;
+    padding: 20px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+
+#importDialog::backdrop {
+    background: rgba(0, 0, 0, .6);
+}
+
+#importDialog p {
+    margin-bottom: 14px;
+}
+
+#importDialog h2,
+#modal h2 {
+    font-size: 17px;
+    margin-bottom: 16px;
+}
+
+.formGrid {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 10px 14px;
+    align-items: center;
+}
+
+.formGrid label {
+    color: var(--muted);
+}
+
+.modalActions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 20px;
+}
+
+/* ================= Stack tooltip ================= */
+
+#tooltip {
+    position: fixed;
+    z-index: 70;
+    min-width: 180px;
+    max-width: 260px;
+    padding: 10px 12px;
+    font-size: 13px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity .12s;
+}
+
+#tooltip.visible {
+    opacity: 1;
+    visibility: visible;
+}
+
+.tipCard {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+}
+
+.tipHead {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+}
+
+.tipHead .vcard.swatch {
+    margin-right: 2px;
+}
+
+.tipHead .flag.inline {
+    margin-right: 2px;
+}
+
+.tipTotal {
+    margin: 4px 0 6px;
+    color: var(--muted);
+}
+
+.tipList {
+    list-style: none;
+    margin: 0;
+    padding: 6px 0 0;
+    border-top: 1px solid var(--border);
+}
+
+.tipList li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 0;
+}
+
+.tipQty {
+    margin-left: auto;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.tipNote {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    font-style: italic;
+}
+
+/* ================= Toast ================= */
+
+#toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 60;
+    padding: 10px 16px;
+    border-radius: var(--radius);
+    background: #2f6b48;
+    color: white;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .35);
+    opacity: 0;
+    transform: translateY(10px);
+    transition: opacity .2s, transform .2s;
+    pointer-events: none;
+}
+
+#toast.visible {
+    opacity: 1;
+    transform: none;
+}
+
+#toast.error {
+    background: var(--danger);
+}
+
+/* ================= Narrow screens: sidebar becomes a drawer ================= */
+
+@media (max-width: 999px) {
+    #main {
+        margin-left: 0;
+    }
+
+    .iconBtn.menuBtn,
+    .iconBtn.closeSidebar {
+        display: inline-grid;
+    }
+
+    #sidebar {
+        transform: translateX(-100%);
+        transition: transform .2s ease;
+        box-shadow: 4px 0 24px rgba(0, 0, 0, .4);
+    }
+
+    body.sidebarOpen #sidebar {
+        transform: none;
+    }
+
+    body.sidebarOpen #sidebarBackdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 35;
+        background: rgba(0, 0, 0, .5);
+    }
+
+    #topBar {
+        padding: 0 12px;
+        gap: 8px;
+    }
+}
+
+@media (max-width: 560px) {
+    #viewer {
+        padding: 16px 12px;
+    }
+
+    .cardHeader h1 {
+        font-size: 23px;
+    }
+
+    .panel {
+        padding: 12px;
+    }
+}

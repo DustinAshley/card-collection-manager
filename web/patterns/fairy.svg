@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 280" preserveAspectRatio="xMidYMid slice">
+<!-- Generated: a blurred fairy wash with faint fairy motifs. -->
+<defs>
+<filter id="haze" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+<filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2"/></filter>
+<g id="m"><g><path d="M0 -16C2 -5 5 -2 16 0C5 2 2 5 0 16C-2 5 -5 2 -16 0C-5 -2 -2 -5 0 -16Z"/><circle cx="12" cy="-12" r="2.5"/></g></g>
+</defs>
+<rect width="200" height="280" fill="#7a2f5c"/>
+<g filter="url(#haze)">
+<ellipse cx="40" cy="60" rx="70" ry="60" fill="#f2a3cd" opacity=".75"/>
+<ellipse cx="170" cy="190" rx="70" ry="80" fill="#f2a3cd" opacity=".55"/>
+<ellipse cx="150" cy="40" rx="55" ry="45" fill="#9c4a8a" opacity=".8"/>
+<ellipse cx="50" cy="240" rx="60" ry="50" fill="#9c4a8a" opacity=".8"/>
+</g>
+<g filter="url(#soft)" fill="none" stroke="#f1defc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".32">
+<use href="#m" transform="translate(142 229) rotate(0) scale(1.25)"/><use href="#m" transform="translate(52 -8) rotate(0) scale(1.10)"/><use href="#m" transform="translate(118 290) rotate(0) scale(0.78)"/><use href="#m" transform="translate(132 22) rotate(0) scale(1.22)"/><use href="#m" transform="translate(50 177) rotate(0) scale(1.13)"/><use href="#m" transform="translate(69 59) rotate(0) scale(0.72)"/><use href="#m" transform="translate(190 30) rotate(0) scale(0.91)"/><use href="#m" transform="translate(200 196) rotate(0) scale(0.95)"/><use href="#m" transform="translate(-5 37) rotate(0) scale(0.81)"/><use href="#m" transform="translate(15 107) rotate(0) scale(0.94)"/><use href="#m" transform="translate(-1 246) rotate(0) scale(0.85)"/><use href="#m" transform="translate(145 128) rotate(0) scale(0.77)"/><use href="#m" transform="translate(60 247) rotate(0) scale(1.20)"/>
+</g>
+</svg>

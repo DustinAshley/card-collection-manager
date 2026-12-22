@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Collection Viewer</title>
+        <!-- ?v= forces browsers to fetch fresh copies; bump it when these files change. -->
+        <link rel="stylesheet" href="style.css?v=26">
+    </head>
+    <body>
+        <aside id="sidebar">
+            <div class="sidebarHeader">
+                <span class="appName">Card Collection</span>
+                <button id="setSortBtn" class="iconBtn" onclick="toggleSetSort()"></button>
+                <a id="settingsLink" class="iconBtn" href="#settings" onclick="toggleSidebar(false)" title="Settings" aria-label="Settings"></a>
+                <button class="iconBtn closeSidebar" onclick="toggleSidebar(false)" title="Close" aria-label="Close set list"></button>
+            </div>
+            <div class="sidebarSearch" role="search">
+                <span class="searchIcon" aria-hidden="true"></span>
+                <input
+                    id="globalSearch"
+                    type="search"
+                    placeholder="Search all cards"
+                    title="Find cards in every set by name or number (press / to jump here)"
+                    aria-label="Search all cards by name or number"
+                    autocomplete="off"
+                    spellcheck="false"
+                    oninput="onGlobalSearchInput(this.value)"
+                    onkeydown="onGlobalSearchKey(event, this)"
+                >
+            </div>
+            <nav id="sets" aria-label="Sets"></nav>
+        </aside>
+        <div id="sidebarBackdrop" onclick="toggleSidebar(false)"></div>
+
+        <div id="main">
+            <header id="topBar">
+                <button class="iconBtn menuBtn" onclick="toggleSidebar(true)" title="Sets" aria-label="Show set list"></button>
+                <div class="titleBlock">
+                    <span id="setTitle">Loading…</span>
+                </div>
+                <div class="pager" role="group" aria-label="Card navigation">
+                    <button id="prevBtn" class="pagerBtn" onclick="previousCard()" title="Previous card (←)" aria-label="Previous card"></button>
+                    <label class="pagerField">
+                        <input
+                            id="cardNumber"
+                            type="number"
+                            min="1"
+                            inputmode="numeric"
+                            aria-label="Card number"
+                            onfocus="this.select()"
+                            onkeydown="if (event.key === 'Enter') { goToCard(this); this.blur(); }"
+                            onchange="goToCard(this)"
+                        >
+                        <span id="cardCount" class="muted"></span>
+                    </label>
+                    <button id="nextBtn" class="pagerBtn" onclick="nextCard()" title="Next card (→)" aria-label="Next card"></button>
+                </div>
+            </header>
+
+            <main id="viewer"></main>
+        </div>
+
+        <div id="modalBackdrop" onclick="if (event.target === this) closeModal()">
+            <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+                <h2 id="modalTitle">Collection Entry</h2>
+                <!-- Option values must match the strings stored in the card files. -->
+                <div class="formGrid">
+                    <label for="condition">Condition</label>
+                    <select id="condition">
+                        <option>Mint</option>
+                        <option>Near Mint</option>
+                        <option>Excellent</option>
+                        <option>Good</option>
+                        <option>Played</option>
+                        <option>Damaged</option>
+                    </select>
+                    <label for="quantity">Quantity</label>
+                    <input id="quantity" type="number" min="1" value="1">
+                    <label for="language">Language</label>
+                    <select id="language">
+                        <option>English</option>
+                        <option>Japanese</option>
+                        <option>German</option>
+                    </select>
+                    <label for="version">Version</label>
+                    <select id="version">
+                        <option>Normal</option>
+                        <option value="Reverse / Edition 1">1st Edition</option>
+                        <option>Special</option>
+                        <option>Promotional</option>
+                    </select>
+                </div>
+                <div class="modalActions">
+                    <button class="btn" onclick="closeModal()">Cancel</button>
+                    <button class="btn primary" onclick="saveCollectionEntry()">Save</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Confirms a set import; filled in by confirmImport(). -->
+        <dialog id="importDialog" aria-labelledby="importDialogTitle"></dialog>
+
+        <div id="toast" role="status"></div>
+        <div id="tooltip" role="tooltip"></div>
+        <script src="app.js?v=25"></script>
+    </body>
+</html>

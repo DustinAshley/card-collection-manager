@@ -1,0 +1,5 @@
+# Test dependencies:  py -m pip install -r requirements-dev.txt   then   py -m pytest
+# Reports land in reports/: test-report.html and coverage/index.html.
+pytest>=8
+pytest-html>=4
+pytest-cov>=5

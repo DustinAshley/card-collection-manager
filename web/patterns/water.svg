@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 280" preserveAspectRatio="xMidYMid slice">
+<!-- Generated: a blurred water wash with faint water motifs. -->
+<defs>
+<filter id="haze" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+<filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2"/></filter>
+
+</defs>
+<rect width="200" height="280" fill="#1d4f80"/>
+<g filter="url(#haze)">
+<ellipse cx="40" cy="60" rx="70" ry="60" fill="#5fb0ea" opacity=".75"/>
+<ellipse cx="170" cy="190" rx="70" ry="80" fill="#5fb0ea" opacity=".55"/>
+<ellipse cx="150" cy="40" rx="55" ry="45" fill="#173a66" opacity=".8"/>
+<ellipse cx="50" cy="240" rx="60" ry="50" fill="#173a66" opacity=".8"/>
+</g>
+<g filter="url(#soft)" fill="none" stroke="#d4ecff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".32">
+<path d="M-50 10q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-25 36q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-50 62q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-25 88q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-50 114q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-25 140q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-50 166q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-25 192q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-50 218q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-25 244q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-50 270q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><path d="M-25 296q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0q12.5 -10 25 0t25 0"/><circle cx="61" cy="35" r="3.6"/><circle cx="133" cy="12" r="3.5"/><circle cx="108" cy="100" r="4.2"/><circle cx="3" cy="142" r="6.3"/><circle cx="5" cy="17" r="3.7"/><circle cx="83" cy="238" r="5.3"/><circle cx="128" cy="274" r="5.6"/><circle cx="205" cy="4" r="4.5"/><circle cx="179" cy="77" r="5.2"/>
+</g>
+</svg>
