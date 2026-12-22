@@ -288,7 +288,7 @@ def test_running_server_py_serves_on_port_8000_until_ctrl_c(monkeypatch, capsys)
 
     (httpd,) = started
     httpd.server_close()
-    assert httpd.server_address == ("", 8000)
+    assert httpd.server_address == ("127.0.0.1", 8000)
     assert httpd.request_queue_size == 128
     assert httpd.RequestHandlerClass.__name__ == "CardHandler"
     assert logging_config["level"] == "INFO"

@@ -8,11 +8,14 @@ let currentSet = null;       // one entry of `sets`
 let currentCard = 1;
 let currentCardData = null;
 let editingIndex = null;
-let view = "set";            // "home" (all sets), "set" (set home page), "search", "card", "settings" or "import"
+let view = "set";            // "home", "set" (set home page), "search", "card", "settings", "import" or "audit"
 let searchQuery = "";        // the sidebar search shown on the search page
 let searchBackQuery = null;  // the search a card page was opened from, for its back link
 let lastVisited = null;      // { set, card } of the last card page, to mark it in search results
 let changes = {};            // { set name: [card numbers] } not yet committed to git
+let pending = { available: false, cards: 0, files: 0 };   // from /api/changes, for the Save button
+let saving = false;          // a Save changes request is running
+let dataInfo = null;         // /api/data: where the collection lives, and its git status
 let setViewMode = localStorage.getItem("setViewMode") || "grid";   // "grid", "images" or "list"
 let setSort = localStorage.getItem("setSort") === "release" ? "release" : "name";   // sidebar order
 const lastCardBySet = {};    // remembers the card you came from, to highlight it
@@ -70,6 +73,11 @@ const ICONS = {
     settings: svgIcon('<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 5.5V2.5M12 21.5v-3M5.5 12h-3M21.5 12h-3M7.4 7.4 5.3 5.3M18.7 18.7l-2.1-2.1M7.4 16.6l-2.1 2.1M18.7 5.3l-2.1 2.1"/>'),
     sortAlpha: svgIcon('<path d="M3 11 5.5 4 8 11M3.9 8.5h3.2"/><path d="M3 14h5l-5 6h5"/><path d="M17 4v16m-4-4 4 4 4-4"/>'),
     sortDate: svgIcon('<rect x="2" y="6" width="11" height="12" rx="1.5"/><path d="M2 10h11M5.5 4v3M9.5 4v3"/><path d="M17 4v16m-4-4 4 4 4-4"/>'),
+    save:  svgIcon('<path d="M5 3h11l3 3v15H5Z"/><path d="M8 3v5h7V3"/><rect x="8" y="13" width="8" height="5"/>'),
+    check: svgIcon('<path d="m5 12 5 5 9-10"/>'),
+    folder: svgIcon('<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>'),
+    history: svgIcon('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>'),
+    copy:  svgIcon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'),
 };
 
 // Energy types: TCG letter symbol for the round cost/type markers.
@@ -138,6 +146,7 @@ async function loadSets() {
 //   #search/char   cards in every set matching "char"
 //   #settings      the settings page
 //   #set-import    the set selection page, for importing more sets
+//   #audit-log     every change made through the app
 // so refreshes, bookmarks and the Back button all work.
 function loadFromAddress() {
     const hash = location.hash.slice(1);
@@ -145,9 +154,10 @@ function loadFromAddress() {
         openSearch(decodeURIComponent(hash.slice("search/".length)));
         return;
     }
-    if (hash === "settings" || hash === "set-import") {
+    if (hash === "settings" || hash === "set-import" || hash === "audit-log") {
         searchBackQuery = null;
         if (hash === "settings") openSettings();
+        else if (hash === "audit-log") openAuditLog();
         else openSetImport();
         return;
     }
@@ -222,7 +232,7 @@ function setView(newView) {
     view = newView;
     document.body.classList.toggle("onSetPage", view !== "card");   // no pager
     if (view !== "home") stopCachePolling();
-    document.getElementById("settingsLink").classList.toggle("active", view === "settings" || view === "import");
+    document.getElementById("settingsLink").classList.toggle("active", ["settings", "import", "audit"].includes(view));
 }
 
 function openCard(name, card) {
@@ -239,15 +249,60 @@ function openCard(name, card) {
 async function refreshChanges() {
     try {
         const response = await fetch("/api/changes");
-        changes = (await response.json()).changes ?? {};
+        const result = await response.json();
+        changes = result.changes ?? {};
+        pending = { available: !!result.available, cards: result.cards ?? 0, files: result.files ?? 0 };
     } catch (e) {
         console.error("refreshChanges() failed:", e);
         changes = {};
+        pending = { available: false, cards: 0, files: 0 };
     }
     document.querySelectorAll(".setButton").forEach(link => {
         link.classList.toggle("hasChanges", (changes[link.dataset.set] ?? []).length > 0);
     });
     updateChangeBadge();
+    updateSaveButton();
+}
+
+// The sidebar's Save changes button: hidden without a git-tracked collection,
+// "All changes saved" when nothing is pending, else the count of changed cards
+// (or files, e.g. a set list) waiting to be committed.
+function updateSaveButton() {
+    const bar = document.getElementById("saveBar");
+    const button = document.getElementById("saveChangesBtn");
+    bar.hidden = !pending.available;
+    const count = pending.cards || pending.files;
+    button.disabled = saving || !count;
+    button.classList.toggle("hasPending", count > 0);
+    const label = saving ? "Saving…" : count ? "Save changes" : "All changes saved";
+    button.innerHTML = `${count && !saving ? ICONS.save : ICONS.check}<span class="saveLabel">${label}</span>
+        ${count ? `<span class="saveCount">${count.toLocaleString()}</span>` : ""}`;
+    const what = pending.cards ? plural(pending.cards, "card") : plural(pending.files, "file");
+    button.title = count
+        ? `Commit ${what} with uncommitted changes to the collection's git repository`
+        : "Every change is committed to the collection's git repository";
+}
+
+async function saveChanges() {
+    if (saving) return;
+    saving = true;
+    updateSaveButton();
+    try {
+        const response = await fetch("/api/changes/save", { method: "POST" });
+        const result = await response.json().catch(() => ({}));
+        if (response.ok && result.success) {
+            showToast(result.committed ? `Saved: ${result.message} (${result.sha})` : "Nothing to save.");
+        } else {
+            showToast(result.message ?? "Couldn't save the changes.", true);
+        }
+    } catch (e) {
+        console.error("saveChanges() failed:", e);
+        showToast("Couldn't save: is the server running?", true);
+    }
+    saving = false;
+    await refreshChanges();
+    // Redraw the page so its yellow dots and counts clear.
+    if (!isModalOpen() && view !== "import") loadFromAddress();
 }
 
 function updateChangeBadge() {
@@ -349,6 +404,7 @@ async function openHome() {
     setView("home");
     document.getElementById("setTitle").textContent = "Collection";
     document.title = "Collection Viewer";
+    if (!sets.length && await showStartHere()) return;
     try {
         const response = await fetch("/api/overview");
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -362,6 +418,39 @@ async function openHome() {
             <div class="panel emptyState"><h2>Couldn't load the overview</h2>
             <p class="muted">Restart the server if you just updated the app.</p></div>`;
     }
+}
+
+// With no sets to show: a pointer to Settings (no collection yet) or to Set
+// selection (an empty one). Returns false if there are sets after all.
+async function showStartHere() {
+    try {
+        dataInfo = await (await fetch("/api/data")).json();
+    } catch (e) {
+        console.error("showStartHere() failed:", e);
+        return false;
+    }
+    if (view !== "home") return true;
+    const viewer = document.getElementById("viewer");
+    if (!dataInfo.configured) {
+        viewer.innerHTML = `
+            <div class="panel emptyState startHere">
+                <h2>No collection yet</h2>
+                <p class="muted">Your card data lives in its own folder, tracked with git and kept apart
+                   from this app. Create a new collection, or connect one you already have.</p>
+                <p><a class="btn primary" href="#settings">${ICONS.folder}<span>Set up collection data</span></a></p>
+            </div>`;
+        return true;
+    }
+    if (!sets.length) {
+        viewer.innerHTML = `
+            <div class="panel emptyState startHere">
+                <h2>Your collection is empty</h2>
+                <p class="muted">Pick the sets you collect, and they'll appear in the sidebar with no copies owned.</p>
+                <p><a class="btn primary" href="#set-import">${ICONS.grid}<span>Set selection</span></a></p>
+            </div>`;
+        return true;
+    }
+    return false;
 }
 
 const sumCounts = (list, field) => {
@@ -652,22 +741,337 @@ async function stopPrefetch() {
 
 // ---------- Settings page ----------
 
-function openSettings() {
+async function openSettings() {
     highlightSet(null);
     setView("settings");
     document.getElementById("setTitle").textContent = "Settings";
     document.title = "Settings · Collection Viewer";
+    if (!dataInfo) {
+        document.getElementById("viewer").innerHTML =
+            `<div class="panel emptyState"><p class="muted">Loading settings…</p></div>`;
+    }
+    try {
+        const response = await fetch("/api/data");
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        dataInfo = await response.json();
+    } catch (e) {
+        console.error("openSettings() failed:", e);
+        dataInfo = null;
+    }
+    if (view !== "settings") return;
+    renderSettings();
+    window.scrollTo(0, 0);
+}
+
+function renderSettings() {
+    const d = dataInfo;
+    const ready = d?.configured;
     document.getElementById("viewer").innerHTML = `
         <div class="setHeader"><h1>Settings</h1></div>
-        <section class="panel settingsRow">
-            <div>
-                <h2>Sets</h2>
-                <p class="muted">${plural(sets.length, "set")} in your collection.
-                   Browse every Pokémon TCG set and import more.</p>
-            </div>
-            <a class="btn primary" href="#set-import">${ICONS.grid}<span>Set selection</span></a>
+        <div class="settingsPage">
+            ${d ? dataPanel(d) : `<section class="panel"><h2>Collection data</h2>
+                <p class="muted">Couldn't ask the server about the collection. Restart it if you just updated the app.</p></section>`}
+            <section class="panel settingsRow">
+                <div>
+                    <h2>Sets</h2>
+                    <p class="muted">${ready ? `${plural(sets.length, "set")} in your collection. ` : ""}Browse every
+                       Pokémon TCG set and import more.</p>
+                </div>
+                ${ready
+                    ? `<a class="btn primary" href="#set-import">${ICONS.grid}<span>Set selection</span></a>`
+                    : `<button class="btn" disabled title="Set up the collection data first">${ICONS.grid}<span>Set selection</span></button>`}
+            </section>
+            <section class="panel settingsRow">
+                <div>
+                    <h2>Audit log</h2>
+                    <p class="muted">Every change made through the app: copies added, edited or removed,
+                       sets imported, and each Save changes.</p>
+                </div>
+                <a class="btn" href="#audit-log">${ICONS.history}<span>Audit log</span></a>
+            </section>
+        </div>`;
+}
+
+// Where the collection lives and how it's tracked; or, with none yet, the
+// forms to create or connect one.
+function dataPanel(d) {
+    if (!d.configured) {
+        const problem = d.path
+            ? `<p class="dataWarning">The data folder in your settings, <code>${esc(d.path)}</code>,
+                ${d.exists ? "doesn't hold a collection" : "doesn't exist any more"}. Create or connect one below.</p>`
+            : "";
+        return `
+            <section class="panel dataPanel">
+                <h2>Collection data</h2>
+                <p class="muted">Your cards live in their own folder, kept apart from this app and tracked with
+                   git, so every change is recorded and you can back it up to a private remote.
+                   Start a new collection, or connect one you already have.</p>
+                ${problem}
+                ${gitMissing(d)}
+                ${dataForms(d)}
+            </section>`;
+    }
+    const g = d.git;
+    const head = g.head
+        ? `last saved ${esc(formatWhen(g.head.time))}: “${esc(g.head.subject)}” <code>${esc(g.head.sha)}</code>`
+        : "nothing saved yet";
+    const pendingText = d.pending.files
+        ? `<span class="dot"></span> ${d.pending.cards ? plural(d.pending.cards, "card") : plural(d.pending.files, "file")}
+           with uncommitted changes. Press <strong>Save changes</strong> at the top of the sidebar to commit them.`
+        : `${ICONS.check} Everything is saved.`;
+    return `
+        <section class="panel dataPanel">
+            <div class="panelHeader"><h2>Collection data</h2></div>
+            <dl class="dataFacts">
+                <dt>Location</dt>
+                <dd class="pathRow">
+                    <code class="pathText">${esc(d.path)}</code>
+                    <button class="iconBtn small" onclick="copyText(dataInfo.path, 'Location copied')"
+                            title="Copy the folder path" aria-label="Copy the folder path">${ICONS.copy}</button>
+                </dd>
+                <dt>Changes</dt>
+                <dd class="pendingRow">${pendingText}</dd>
+                <dt>Version control</dt>
+                <dd>${g.repo
+                    ? `git, branch <code>${esc(g.branch ?? "?")}</code> · ${head}`
+                    : `<span class="dataWarning">Not tracked by git${g.error ? `: ${esc(g.error)}` : ""}.</span>
+                       Connect the folder again below to start tracking it.`}</dd>
+                <dt>Cloud backup</dt>
+                <dd>${remoteText(d)}</dd>
+            </dl>
+            ${d.source === "env"
+                ? `<p class="muted dataNote">Set by the <code>${esc(d.env_var)}</code> environment variable.
+                   Change it there and restart the server to use a different folder.</p>`
+                : `<details class="changeData">
+                       <summary>Use a different collection</summary>
+                       ${gitMissing(d)}
+                       ${dataForms(d)}
+                   </details>`}
         </section>`;
+}
+
+function remoteText(d) {
+    const g = d.git;
+    if (!g.repo) return `<span class="muted">Needs git tracking first.</span>`;
+    if (g.remote) {
+        const unpushed = g.unpushed === null
+            ? `<span class="muted">Not pushed yet: run <code>git push -u ${esc(g.remote.name)} ${esc(g.branch ?? "main")}</code> in the folder.</span>`
+            : g.unpushed
+                ? `<span class="dataWarning">${plural(g.unpushed, "save")} not pushed yet.</span>
+                   Run <code>git push</code> in the folder to update the remote.`
+                : `<span class="muted">Up to date with the remote.</span>`;
+        return `<code>${esc(g.remote.url)}</code><br>${unpushed}`;
+    }
+    const folder = d.path.includes(" ") ? `"${d.path}"` : d.path;
+    return `
+        Local only: the history stays on this computer.
+        <details class="remoteHelp">
+            <summary>Back it up to a private remote</summary>
+            <p>Create an empty <strong>private</strong> repository (on GitHub, GitLab or similar, with no
+               README), then run:</p>
+            <pre>cd ${esc(folder)}
+git remote add origin &lt;your repository's URL&gt;
+git push -u origin ${esc(g.branch ?? "main")}</pre>
+            <p class="muted">Save changes commits on this computer. Run <code>git push</code> in the folder
+               whenever you want the remote brought up to date.</p>
+        </details>`;
+}
+
+function gitMissing(d) {
+    return d.git.available ? "" : `<p class="dataWarning">${esc(d.git.error ?? "git isn't available.")}</p>`;
+}
+
+function dataForms(d) {
+    const suggestNew = d.default_exists ? "" : d.default;
+    const suggestExisting = d.default_exists && d.default !== d.path ? d.default : "";
+    const field = (value, placeholder) => `
+        <input name="path" type="text" value="${esc(value)}" placeholder="${esc(placeholder)}"
+               spellcheck="false" autocomplete="off" aria-label="Folder path">`;
+    return `
+        <div class="dataForms">
+            <form class="dataForm" onsubmit="event.preventDefault(); changeDataFolder('init', this)">
+                <h3>Start a new collection</h3>
+                <p class="muted">Creates the folder with an empty collection and starts tracking it with git.
+                   Then add sets from Set selection.</p>
+                ${field(suggestNew, d.default)}
+                <p class="formError" hidden></p>
+                <button class="btn primary" type="submit">${ICONS.plus}<span>Initialize</span></button>
+            </form>
+            <form class="dataForm" onsubmit="event.preventDefault(); changeDataFolder('connect', this)">
+                <h3>Use an existing collection</h3>
+                <p class="muted">A folder this app made before, such as a clone of your private collection
+                   repository.${suggestExisting ? " One was found next to the app." : ""}</p>
+                ${field(suggestExisting, d.default)}
+                <p class="formError" hidden></p>
+                <button class="btn" type="submit">${ICONS.folder}<span>Connect</span></button>
+            </form>
+        </div>`;
+}
+
+async function changeDataFolder(action, form) {
+    const error = form.querySelector(".formError");
+    const button = form.querySelector("button");
+    error.hidden = true;
+    button.disabled = true;
+    try {
+        const response = await fetch(`/api/data/${action}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: form.elements.path.value }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) {
+            throw new Error(result.message ?? `The server answered HTTP ${response.status}.`);
+        }
+        dataInfo = result.data;
+        showToast(action === "init" ? "New collection created" : "Collection connected");
+        await loadSets();
+        await refreshChanges();
+        if (view === "settings") renderSettings();
+    } catch (e) {
+        error.textContent = e.message === "Failed to fetch" ? "Couldn't reach the server: is it running?" : e.message;
+        error.hidden = false;
+        button.disabled = false;
+    }
+}
+
+async function copyText(text, message) {
+    try {
+        await navigator.clipboard.writeText(text);
+        showToast(message);
+    } catch (e) {
+        showToast("Couldn't copy: select the text and copy it instead.", true);
+    }
+}
+
+// "today 14:05", "yesterday 09:12", or a date and time.
+function formatWhen(iso) {
+    const when = new Date(iso);
+    if (Number.isNaN(when.getTime())) return iso ?? "";
+    const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const day = new Date(when).setHours(0, 0, 0, 0);
+    const today = new Date().setHours(0, 0, 0, 0);
+    if (day === today) return `today ${time}`;
+    if (today - day === 86400000) return `yesterday ${time}`;
+    return `${when.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })} ${time}`;
+}
+
+// ---------- Audit log page ----------
+// Every change made through the app, newest first, from the collection's
+// audit-log.jsonl. Entries made since the last Save changes are marked.
+
+const AUDIT_PAGE = 100;
+const AUDIT_ACTIONS = {
+    card:    "Card",
+    import:  "Import",
+    save:    "Save",
+    init:    "Created",
+    connect: "Connected",
+};
+const AUDIT_FILTERS = [["", "All"], ["card", "Card edits"], ["import", "Imports"], ["save", "Saves"]];
+const audit = { entries: [], total: 0, pending: 0, action: "" };
+
+async function openAuditLog() {
+    highlightSet(null);
+    setView("audit");
+    document.getElementById("setTitle").textContent = "Audit log";
+    document.title = "Audit log · Collection Viewer";
+    document.getElementById("viewer").innerHTML = `
+        <a class="backLink" href="#settings">${ICONS.prev}<span>Settings</span></a>
+        <div class="setHeader">
+            <div>
+                <h1>Audit log</h1>
+                <div class="subtitle" id="auditSubtitle">Loading…</div>
+            </div>
+        </div>
+        <div class="segmented auditFilters" role="group" aria-label="Show">
+            ${AUDIT_FILTERS.map(([key, label]) => `
+                <button data-action="${key}" onclick="setAuditFilter('${key}')"
+                        class="${audit.action === key ? "active" : ""}">${label}</button>`).join("")}
+        </div>
+        <div id="auditList"></div>`;
     window.scrollTo(0, 0);
+    await loadAudit();
+}
+
+function setAuditFilter(action) {
+    audit.action = action;
+    document.querySelectorAll(".auditFilters button").forEach(b =>
+        b.classList.toggle("active", b.dataset.action === action));
+    loadAudit();
+}
+
+async function loadAudit(more = false) {
+    const offset = more ? audit.entries.length : 0;
+    try {
+        const response = await fetch(`/api/audit?limit=${AUDIT_PAGE}&offset=${offset}` +
+            `&action=${encodeURIComponent(audit.action)}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const result = await response.json();
+        if (view !== "audit") return;
+        audit.entries = more ? [...audit.entries, ...result.entries] : result.entries;
+        audit.total = result.total;
+        audit.pending = result.pending;
+        renderAudit();
+    } catch (e) {
+        console.error("loadAudit() failed:", e);
+        if (view !== "audit") return;
+        document.getElementById("auditList").innerHTML = `
+            <div class="panel emptyState"><h2>Couldn't load the audit log</h2>
+            <p class="muted">Restart the server if you just updated the app.</p></div>`;
+    }
+}
+
+function renderAudit() {
+    document.getElementById("auditSubtitle").innerHTML = `${plural(audit.total, "entry").replace(/entrys$/, "entries")}`
+        + (audit.pending ? ` · <span class="dot"></span> ${audit.pending.toLocaleString()} not saved yet` : "");
+    const list = document.getElementById("auditList");
+    if (!audit.entries.length) {
+        list.innerHTML = `<div class="panel emptyState"><h2>Nothing here yet</h2>
+            <p class="muted">${dataInfo && !dataInfo.configured
+                ? "There's no collection yet: set one up in Settings."
+                : "Changes appear here as you make them."}</p></div>`;
+        return;
+    }
+    let lastDay = null;
+    const rows = audit.entries.map(e => {
+        const when = new Date(e.time);
+        const day = Number.isNaN(when.getTime()) ? "" :
+            when.toLocaleDateString([], { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+        const dayRow = day !== lastDay
+            ? `<tr class="auditDay"><th colspan="4">${esc(day || "Unknown date")}</th></tr>` : "";
+        lastDay = day;
+        const time = Number.isNaN(when.getTime()) ? "" :
+            when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        const link = e.action === "card" && e.set && e.card && sets.some(s => s.name === e.set)
+            ? `<a class="auditLink" href="${cardHref(e.set, e.card)}">${esc(e.summary)}</a>`
+            : e.action === "import" && e.set && sets.some(s => s.name === e.set)
+                ? `<a class="auditLink" href="#${esc(e.set)}">${esc(e.summary)}</a>`
+                : esc(e.summary);
+        return `${dayRow}
+            <tr class="${e.saved ? "" : "unsaved"}">
+                <td class="auditTime">${esc(time)}</td>
+                <td><span class="auditAction a-${esc(e.action)}">${esc(AUDIT_ACTIONS[e.action] ?? e.action)}</span></td>
+                <td class="auditSummary">${link}</td>
+                <td class="auditState">${e.saved
+                    ? `<span class="muted" title="Committed to the collection's git repository">Saved</span>`
+                    : `<span class="unsavedTag" title="Press Save changes to commit it"><span class="dot"></span>Not saved</span>`}</td>
+            </tr>`;
+    }).join("");
+    const more = audit.entries.length < audit.total
+        ? `<p class="auditMore"><button class="btn" onclick="loadAudit(true)">Show older entries</button>
+           <span class="muted">${audit.entries.length.toLocaleString()} of ${audit.total.toLocaleString()}</span></p>`
+        : "";
+    list.innerHTML = `
+        <div class="panel auditPanel">
+            <div class="tableScroll">
+                <table class="dataTable auditTable">
+                    <thead><tr><th>Time</th><th>What</th><th>Change</th><th>Status</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
+        </div>
+        ${more}`;
 }
 
 // ---------- Set selection page (import more sets) ----------

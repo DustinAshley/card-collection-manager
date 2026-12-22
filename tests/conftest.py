@@ -1,9 +1,12 @@
 """Shared fixtures: every test runs against a throwaway copy of the data folders.
 
-- `sandbox` (automatic) points server.py, importer.py and tcgdex.py at an empty folder under
-  pytest's tmp_path, resets tcgdex's in-memory caches, fakes `git status`, and
-  fails the test if anything tries to open a network connection that isn't
-  to this machine. No test touches data/json, cache/ or TCGdex.
+- `sandbox` (automatic) points the app at an empty collection under pytest's
+  tmp_path (datastore.DATA_ROOT, settings file and all), resets tcgdex's
+  in-memory caches, fakes git, and fails the test if anything tries to open a
+  network connection that isn't to this machine. No test touches the real
+  collection data, settings.local.json, cache/ or TCGdex.
+- `real_git` lets datastore run the real git, with a throwaway identity and no
+  user or system git config.
 - `fake_tcgdex` stands in for the TCGdex API (set lists and pictures).
 - `live_server` runs the real request handler on a free local port.
 """
@@ -20,6 +23,7 @@ from collections import deque
 
 import pytest
 
+import datastore
 import importer
 import server
 import tcgdex
@@ -30,7 +34,7 @@ import tcgdex
 @pytest.hookimpl(optionalhook=True)   # only called when pytest-html is installed
 def pytest_html_results_summary(prefix, summary, postfix):
     prefix.append('<p><a href="coverage/index.html">Coverage report</a> '
-                  '(lines and branches of server.py, importer.py and tcgdex.py the tests ran)</p>')
+                  '(lines and branches of server.py, importer.py, tcgdex.py and datastore.py the tests ran)</p>')
 
 
 # ---------- Sandbox ----------
@@ -38,14 +42,25 @@ def pytest_html_results_summary(prefix, summary, postfix):
 class Sandbox:
     def __init__(self, root):
         self.root = root
-        self.data_dir = root / "data" / "json"
+        self.collection = root / "collection"           # the data root
+        self.data_dir = self.collection / "Pokemon"
         self.web_dir = root / "web"
         self.cache_dir = root / "cache" / "tcgdex"
-        self.set_map_file = root / "data" / "tcgdex_sets.json"
+        self.set_map_file = self.data_dir / "tcgdex_sets.json"
+        self.settings_file = root / "settings.local.json"
         self.data_dir.mkdir(parents=True)
+        (self.collection / ".git").mkdir()             # so datastore treats it as a repository
         self.web_dir.mkdir()
         self.git_output = ""        # what the fake `git status --porcelain -z` prints
         self.git_available = True
+        self.git_calls = []         # argument lists the fake git was run with
+        self.real_git = False       # set by the real_git fixture
+
+    def audit_log(self):
+        path = self.collection / datastore.AUDIT_FILE
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines() if line]
 
     def write_sets(self, names, tcgdex_ids=None):
         """sets.json, plus tcgdex_sets.json if ids are given."""
@@ -80,10 +95,12 @@ def sandbox(tmp_path, monkeypatch):
     box = Sandbox(tmp_path)
 
     monkeypatch.setattr(server, "ROOT_DIR", str(tmp_path))
-    monkeypatch.setattr(server, "DATA_DIR", str(box.data_dir))
     monkeypatch.setattr(server, "WEB_DIR", str(box.web_dir))
-    monkeypatch.setattr(tcgdex, "DATA_DIR", str(box.data_dir))
-    monkeypatch.setattr(tcgdex, "SET_MAP_FILE", str(box.set_map_file))
+    monkeypatch.setattr(datastore, "DATA_ROOT", str(box.collection))
+    monkeypatch.setattr(datastore, "SOURCE", "settings")
+    monkeypatch.setattr(datastore, "SETTINGS_FILE", str(box.settings_file))
+    monkeypatch.setattr(datastore, "DEFAULT_DIR", str(tmp_path / "default-collection"))
+    monkeypatch.delenv(datastore.ENV_VAR, raising=False)
     monkeypatch.setattr(tcgdex, "CACHE_DIR", str(box.cache_dir))
     monkeypatch.setattr(tcgdex, "IMAGE_DIR", str(box.cache_dir / "images"))
     monkeypatch.setattr(tcgdex, "SYMBOL_DIR", str(box.cache_dir / "symbols"))
@@ -100,13 +117,20 @@ def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(importer, "_cancel", threading.Event())
     monkeypatch.setattr(importer, "RETRY_DELAY", 0)
 
-    # Fake `git status`, so the tests don't depend on this repo's working tree.
+    # Fake git, so the tests don't depend on any real repository: `git status`
+    # prints git_output, every other command succeeds and prints nothing.
+    real_run = subprocess.run
+
     def fake_run(args, **kwargs):
-        assert args[:2] == ["git", "status"], args
+        if box.real_git:
+            return real_run(args, **kwargs)
+        assert args[0] == "git", args
+        box.git_calls.append(args[1:])
         if not box.git_available:
             raise FileNotFoundError("git")
-        return subprocess.CompletedProcess(args, 0, stdout=box.git_output.encode("utf8"), stderr=b"")
-    monkeypatch.setattr(server.subprocess, "run", fake_run)
+        stdout = box.git_output if args[1] == "status" else ""
+        return subprocess.CompletedProcess(args, 0, stdout=stdout.encode("utf8"), stderr=b"")
+    monkeypatch.setattr(datastore.subprocess, "run", fake_run)
 
     # No connections off this machine: TCGdex must always be faked.
     blocked = []
@@ -127,6 +151,18 @@ def sandbox(tmp_path, monkeypatch):
     tcgdex.stop_prefetch()
     wait_for_prefetch()
     assert not blocked, f"test tried to reach the network: {blocked}"
+
+
+@pytest.fixture
+def real_git(sandbox, monkeypatch, tmp_path):
+    """The real git, with a test identity and none of the user's git config."""
+    sandbox.real_git = True
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-global-gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "Test Collector")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "collector@example.com")
+    return sandbox
 
 
 def wait_for_import(timeout=10):

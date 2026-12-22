@@ -442,7 +442,7 @@ def test_fetch_returns_the_body_and_identifies_itself(monkeypatch):
     monkeypatch.setattr(tcgdex.urllib.request, "urlopen", fake_urlopen)
 
     assert tcgdex._fetch("https://example.invalid/x") == b"payload"
-    assert seen == {"url": "https://example.invalid/x", "agent": "card-manager",
+    assert seen == {"url": "https://example.invalid/x", "agent": "card-collection-manager",
                     "timeout": tcgdex.TIMEOUT}
 
 

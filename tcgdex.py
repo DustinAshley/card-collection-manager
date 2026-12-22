@@ -1,6 +1,6 @@
 """Card images from TCGdex (https://tcgdex.dev), cached on disk.
 
-data/tcgdex_sets.json maps each set folder to its TCGdex set id. A card is
+Pokemon/tcgdex_sets.json in the collection data maps each set folder to its TCGdex set id. A card is
 matched by its printed number (Details.number, else the file number), and
 the names must agree so a mismatched file never shows the wrong picture.
 
@@ -28,6 +28,8 @@ import urllib.error
 from urllib.parse import quote, unquote
 import urllib.request
 
+import datastore
+
 API = "https://api.tcgdex.net/v2/en"
 GRAPHQL = "https://api.tcgdex.net/v2/graphql"
 SIZES = ("low", "high")          # low ~245px wide (~20 KB), high ~600px (~80 KB)
@@ -37,8 +39,6 @@ CATALOG_MAX_AGE = 24 * 3600      # seconds before the list of all sets is fetche
 WORKERS = 4                      # parallel downloads; be gentle with the public service
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(ROOT_DIR, "data", "json")
-SET_MAP_FILE = os.path.join(ROOT_DIR, "data", "tcgdex_sets.json")
 CACHE_DIR = os.path.join(ROOT_DIR, "cache", "tcgdex")
 IMAGE_DIR = os.path.join(CACHE_DIR, "images")
 SYMBOL_DIR = os.path.join(CACHE_DIR, "symbols")
@@ -67,7 +67,7 @@ class Unavailable(Exception):
 
 def _fetch(url, data=None):
     """The body at url; a POST of JSON if data (bytes) is given."""
-    headers = {"User-Agent": "card-manager"}
+    headers = {"User-Agent": "card-collection-manager"}
     if data is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers)
@@ -134,7 +134,7 @@ def name_key(name):
 
 def set_map():
     try:
-        with open(SET_MAP_FILE, encoding="utf8") as f:
+        with open(datastore.set_map_file(), encoding="utf8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -259,7 +259,7 @@ def catalog_symbol_file(set_id):
 
 def _read_card(set_name, card_number):
     try:
-        with open(os.path.join(DATA_DIR, set_name, f"{card_number}.json"), encoding="utf8") as f:
+        with open(os.path.join(datastore.game_dir(), set_name, f"{card_number}.json"), encoding="utf8") as f:
             return json.load(f)
     except (OSError, ValueError):
         raise NoImage("card file missing or unreadable")
@@ -399,9 +399,8 @@ def _record(set_name, card_number, name, size, size_bytes=0, seconds=0.0, error=
 # ---------- Cache status (for the home page) ----------
 
 def _card_numbers(set_name):
-    set_dir = os.path.join(DATA_DIR, set_name)
     try:
-        names = os.listdir(set_dir)
+        names = os.listdir(os.path.join(datastore.game_dir(), set_name))
     except OSError:
         return []
     return sorted(int(f[:-5]) for f in names if f.endswith(".json") and f[:-5].isdigit())
@@ -420,7 +419,7 @@ def available_cards(set_name, fetch=True):
     if index is None:
         return None
     try:
-        stamp = (set_id, os.stat(os.path.join(DATA_DIR, set_name)).st_mtime)
+        stamp = (set_id, os.stat(os.path.join(datastore.game_dir(), set_name)).st_mtime)
     except OSError:
         return []
     with _available_lock:

@@ -1,13 +1,18 @@
 """Lightweight local server for the card collection viewer.
 
-Serves the web UI from ./web at "/" and the card data from ./data/json
-at "/data/", plus:
+Serves the web UI from ./web at "/" and the card data (the Pokemon folder of
+the collection data, see datastore.py) at "/data/", plus:
 
     GET  /api/sets          sets with their card counts and release dates
     GET  /api/overview      collection totals per set (for the home page)
     GET  /api/sets/<set>    per-card summary of one set (for the set page)
     GET  /api/search?q=...  cards in any set whose name or number matches
     GET  /api/changes       card files with uncommitted changes (git status)
+    POST /api/changes/save  commit every pending change to the data repository
+    GET  /api/data          where the collection data lives, and its git status
+    POST /api/data/init     {"path": ...}: create a new collection there and use it
+    POST /api/data/connect  {"path": ...}: use an existing collection
+    GET  /api/audit?limit=&offset=&action=   the audit log, newest first
     GET  /api/image/<set>/<n>?size=low|high
                             the card's picture from TCGdex, cached in cache/
     GET  /api/symbol/<set>  the set's symbol (.png) from TCGdex, cached in cache/
@@ -19,9 +24,10 @@ at "/data/", plus:
     GET  /api/import        progress of the running or last set import
     POST /api/import        {"sets": [TCGdex set ids]}: add sets, with nothing owned
     POST /api/import/stop   stop the import after the sets already finished
-    POST /save              write a card's JSON back to disk
+    POST /save              write a card's JSON back to disk (and log it in the audit log)
 
-Usage:  py server.py [--log-level DEBUG|INFO|WARNING]   then open http://localhost:8000/
+Usage:  py server.py [--host 127.0.0.1] [--port 8000] [--log-level DEBUG|INFO|WARNING]
+        then open http://localhost:8000/
 Picture downloads are logged at DEBUG, which is the default.
 """
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -30,18 +36,17 @@ import argparse
 import json
 import logging
 import os
-import re
-import subprocess
 import unicodedata
 
+import datastore
 import importer
 import tcgdex
 
 PORT = 8000
+HOST = "127.0.0.1"       # this machine only; --host 0.0.0.0 opens it to the network
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(ROOT_DIR, "web")
-DATA_DIR = os.path.join(ROOT_DIR, "data", "json")
 DATA_PREFIX = "/data"
 
 
@@ -80,7 +85,11 @@ class CardHandler(SimpleHTTPRequestHandler):
         elif url_path.startswith("/api/catalog/symbol/"):
             self.send_catalog_symbol(unquote(url_path[len("/api/catalog/symbol/"):]))
         elif url_path == "/api/changes":
-            self.send_json(200, changed_cards())
+            self.send_json(200, datastore.changed_cards())
+        elif url_path == "/api/data":
+            self.send_json(200, datastore.status())
+        elif url_path == "/api/audit":
+            self.send_audit(parse_qs(url.query))
         elif url_path.startswith("/api/image/"):
             size = parse_qs(url.query).get("size", ["high"])[0]
             self.send_image(unquote(url_path[len("/api/image/"):]), size)
@@ -93,7 +102,10 @@ class CardHandler(SimpleHTTPRequestHandler):
         # Route /data/... to the card data folder, everything else to web/.
         url_path = urlsplit(path).path
         if url_path == DATA_PREFIX or url_path.startswith(DATA_PREFIX + "/"):
-            self.directory = DATA_DIR
+            try:
+                self.directory = datastore.game_dir()
+            except datastore.NotConfigured:
+                self.directory = os.path.join(ROOT_DIR, "no-collection-data")   # 404s
             path = path[len(DATA_PREFIX):] or "/"
         else:
             self.directory = WEB_DIR
@@ -116,12 +128,22 @@ class CardHandler(SimpleHTTPRequestHandler):
             importer.stop()
             self.send_json(200, {"success": True})
             return
+        if self.path in ("/api/data/init", "/api/data/connect"):
+            self.change_data_folder(self.path.rsplit("/", 1)[1])
+            return
+        if self.path == "/api/changes/save":
+            self.discard_body()
+            self.save_changes()
+            return
         if self.path != "/save":
             self.discard_body()
             self.send_error(404)
             return
         try:
             filename = self.save_card()
+        except datastore.NotConfigured as e:
+            self.send_json(409, {"success": False, "message": str(e)})
+            return
         except ValueError as e:
             self.send_json(400, {"success": False, "message": str(e)})
             return
@@ -158,6 +180,52 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"success": True})
         else:
             self.send_json(409, {"success": False, "message": "A download is already running."})
+
+    def read_json_body(self):
+        """The request's JSON object, or {} if it has none or it isn't valid."""
+        try:
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)) or b"{}")
+        except ValueError:
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def change_data_folder(self, action):
+        """POST /api/data/init or /api/data/connect: {"path": ...}."""
+        path = self.read_json_body().get("path")
+        try:
+            info = datastore.initialize(path) if action == "init" else datastore.connect(path)
+        except ValueError as e:
+            self.send_json(400, {"success": False, "message": str(e)})
+        except datastore.GitError as e:
+            self.send_json(500, {"success": False, "message": str(e)})
+        except OSError as e:
+            self.send_json(500, {"success": False, "message": f"Couldn't use that folder: {e}"})
+        else:
+            self.send_json(200, {"success": True, "data": info})
+
+    def save_changes(self):
+        """POST /api/changes/save: commit everything pending in the data repository."""
+        try:
+            result = datastore.save_changes()
+        except datastore.NotConfigured as e:
+            self.send_json(409, {"success": False, "message": str(e)})
+        except datastore.GitError as e:
+            self.send_json(500, {"success": False, "message": str(e)})
+        else:
+            self.send_json(200, {"success": True, **result})
+
+    def send_audit(self, query):
+        def number(key, default):
+            try:
+                return max(0, int(query.get(key, [default])[0]))
+            except ValueError:
+                return default
+        try:
+            log = datastore.read_audit(limit=number("limit", 200) or 200, offset=number("offset", 0),
+                                       action=query.get("action", [None])[0] or None)
+        except datastore.NotConfigured:
+            log = {"entries": [], "total": 0, "pending": 0}
+        self.send_json(200, log)
 
     def send_catalog(self):
         try:
@@ -241,9 +309,9 @@ class CardHandler(SimpleHTTPRequestHandler):
         length = int(self.headers["Content-Length"])
         payload = json.loads(self.rfile.read(length))
 
-        # Only allow writing <existing set folder>/<number>.json inside DATA_DIR.
+        # Only allow writing <existing set folder>/<number>.json inside the game folder.
         set_name = str(payload["set"])
-        set_dir = os.path.join(DATA_DIR, set_name)
+        set_dir = os.path.join(datastore.game_dir(), set_name)
         if (os.path.basename(set_name) != set_name
                 or set_name in ("", ".", "..")
                 or not os.path.isdir(set_dir)):
@@ -254,19 +322,29 @@ class CardHandler(SimpleHTTPRequestHandler):
             raise ValueError(f"Invalid card number: {payload['card']!r}")
 
         filename = os.path.join(set_dir, f"{card_number}.json")
+        try:
+            with open(filename, encoding="utf8") as f:
+                before = json.load(f)
+        except (OSError, ValueError):
+            before = None
         with open(filename, "w", encoding="utf8") as f:
             json.dump(payload["data"], f, indent=2, ensure_ascii=False)
-        return os.path.relpath(filename, ROOT_DIR)
+        datastore.audit_card_change(set_name, card_number, before, payload["data"])
+        return os.path.relpath(filename, datastore.root()).replace(os.sep, "/")
 
 
 def set_names():
-    with open(os.path.join(DATA_DIR, "sets.json"), encoding="utf8") as f:
-        return json.load(f)
+    """The sets in sets.json; none if there's no collection yet."""
+    try:
+        with open(datastore.sets_file(), encoding="utf8") as f:
+            return json.load(f)
+    except FileNotFoundError:      # includes datastore.NotConfigured
+        return []
 
 
 def card_count(name):
     """Number of cards in a set: the highest N.json present."""
-    set_dir = os.path.join(DATA_DIR, name)
+    set_dir = os.path.join(datastore.game_dir(), name)
     if not os.path.isdir(set_dir):
         return 0
     return max(
@@ -285,11 +363,11 @@ def set_summary(name):
     """One entry per card in the set, with copy counts; None if unknown set."""
     if name not in set_names():
         return None
-    changed = set(changed_cards()["changes"].get(name, []))
+    changed = set(datastore.changed_cards()["changes"].get(name, []))
     cards = []
     for number in range(1, card_count(name) + 1):
         entry = {"card": number, "changed": number in changed}
-        path = os.path.join(DATA_DIR, name, f"{number}.json")
+        path = os.path.join(datastore.game_dir(), name, f"{number}.json")
         try:
             with open(path, encoding="utf8") as f:
                 data = json.load(f)
@@ -346,7 +424,7 @@ def summarize_card(data):
 
 def overview():
     """Totals per set: cards, owned, copies, and copies by version and language."""
-    changes = changed_cards()["changes"]
+    changes = datastore.changed_cards()["changes"]
     result = []
     for name in set_names():
         totals = {"name": name, "cards": 0, "owned": 0, "copies": 0, "unreadable": 0,
@@ -354,7 +432,7 @@ def overview():
         for number in range(1, card_count(name) + 1):
             totals["cards"] += 1
             try:
-                with open(os.path.join(DATA_DIR, name, f"{number}.json"), encoding="utf8") as f:
+                with open(os.path.join(datastore.game_dir(), name, f"{number}.json"), encoding="utf8") as f:
                     card = summarize_card(json.load(f))
             except (OSError, ValueError):
                 totals["unreadable"] += 1
@@ -385,13 +463,13 @@ def search(query):
     number = q.lstrip("#").strip()
     if not q:
         return {"query": query, "cards": []}
-    changes = changed_cards()["changes"]
+    changes = datastore.changed_cards()["changes"]
     cards = []
     for name in set_names():
         changed = set(changes.get(name, []))
         for card in range(1, card_count(name) + 1):
             try:
-                with open(os.path.join(DATA_DIR, name, f"{card}.json"), encoding="utf8") as f:
+                with open(os.path.join(datastore.game_dir(), name, f"{card}.json"), encoding="utf8") as f:
                     summary = summarize_card(json.load(f))
             except (OSError, ValueError):
                 continue     # unreadable files can't match a name; the set page lists them
@@ -402,45 +480,6 @@ def search(query):
     return {"query": query, "cards": cards}
 
 
-# Card files as git reports them, e.g. "data/json/Base_Set/4.json".
-CARD_PATH = re.compile(r"^data/json/([^/]+)/(\d+)\.json$")
-
-
-def changed_cards():
-    """Card files that differ from the last commit (modified, staged or new).
-
-    Returns {"available": bool, "changes": {set name: [card numbers]}};
-    "available" is False if git isn't installed or this isn't a git repo.
-    """
-    try:
-        result = subprocess.run(
-            ["git", "status", "--porcelain", "-z", "--untracked-files=all", "--", "data/json"],
-            cwd=ROOT_DIR, capture_output=True, timeout=10, check=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {"available": False, "changes": {}}
-
-    changes = {}
-    # -z output: "XY path\0" per entry; renames/copies add "old path\0" after.
-    entries = result.stdout.decode("utf8").split("\0")
-    i = 0
-    while i < len(entries):
-        entry = entries[i]
-        i += 1
-        if len(entry) < 4:
-            continue
-        status, path = entry[:2], entry[3:]
-        if status[0] in "RC":
-            i += 1
-        match = CARD_PATH.match(path)
-        if match:
-            changes.setdefault(match[1], set()).add(int(match[2]))
-    return {
-        "available": True,
-        "changes": {name: sorted(numbers) for name, numbers in changes.items()},
-    }
-
-
 class CardServer(ThreadingHTTPServer):
     # A page asks for dozens of pictures at once. With Python's default queue
     # of 5, Windows refuses the rest and they (or the page's data) go missing.
@@ -449,13 +488,18 @@ class CardServer(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Card collection viewer server")
+    parser.add_argument("--host", default=HOST,
+                        help="address to listen on: 127.0.0.1 (default, this machine only) "
+                             "or 0.0.0.0 (every device on your network)")
+    parser.add_argument("--port", type=int, default=PORT, help=f"port to listen on (default {PORT})")
     parser.add_argument("--log-level", default="DEBUG", choices=["DEBUG", "INFO", "WARNING"],
                         help="DEBUG (default) logs every picture downloaded from TCGdex")
     args = parser.parse_args()
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)-5s %(name)s: %(message)s",
                         datefmt="%H:%M:%S")
-    print(f"Serving card viewer at http://localhost:{PORT}/  (Ctrl+C to stop)")
+    print(f"Serving card viewer at http://localhost:{args.port}/  (Ctrl+C to stop)")
+    print(f"Collection data: {datastore.DATA_ROOT or 'none yet (set one up in Settings)'}")
     try:
-        CardServer(("", PORT), CardHandler).serve_forever()
+        CardServer((args.host, args.port), CardHandler).serve_forever()
     except KeyboardInterrupt:
         pass

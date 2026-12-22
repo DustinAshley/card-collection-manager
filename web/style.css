@@ -362,6 +362,11 @@ body.onSetPage .pager {
 
 a.btn {
     text-decoration: none;
+    color: var(--text);
+}
+
+a.btn.primary {
+    color: white;
 }
 
 .iconBtn {
@@ -2622,5 +2627,327 @@ body.modalOpen #modalBackdrop {
 
     .panel {
         padding: 12px;
+    }
+}
+
+/* ================= Save changes (top of the sidebar) ================= */
+
+.saveBar {
+    flex: none;
+    padding: 10px 8px 0;
+}
+
+.saveBar[hidden] {
+    display: none;
+}
+
+.saveChangesBtn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    font-size: 14px;
+    color: var(--muted);
+    background: none;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    cursor: default;
+}
+
+.saveChangesBtn svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.saveChangesBtn .saveLabel {
+    margin-right: auto;
+}
+
+/* Something to commit: solid, in the uncommitted-change yellow. */
+.saveChangesBtn.hasPending {
+    color: #1e1f22;
+    background: var(--changed);
+    border: 1px solid var(--changed);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.saveChangesBtn.hasPending:hover {
+    background: #ecc25a;
+}
+
+.saveChangesBtn:disabled.hasPending {
+    opacity: .7;
+    cursor: progress;
+}
+
+.saveCount {
+    min-width: 22px;
+    padding: 0 7px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, .18);
+}
+
+/* ================= Settings: collection data ================= */
+
+.settingsPage {
+    display: grid;
+    gap: 16px;
+}
+
+.dataPanel > p + p,
+.dataPanel > p + .dataForms {
+    margin-top: 12px;
+}
+
+.dataPanel code,
+.remoteHelp pre {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 13px;
+}
+
+.dataPanel code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    overflow-wrap: anywhere;
+}
+
+.dataFacts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 10px 18px;
+    margin: 0;
+}
+
+.dataFacts dt {
+    color: var(--muted);
+}
+
+.dataFacts dd {
+    margin: 0;
+    min-width: 0;
+}
+
+.pathRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pathText {
+    font-size: 14px !important;
+}
+
+.pendingRow svg {
+    width: 15px;
+    height: 15px;
+    vertical-align: -2px;
+    color: var(--success);
+}
+
+.dataWarning {
+    color: var(--changed);
+}
+
+.dataNote {
+    margin-top: 14px;
+}
+
+.changeData,
+.remoteHelp {
+    margin-top: 14px;
+}
+
+.changeData > summary,
+.remoteHelp > summary {
+    cursor: pointer;
+    color: var(--accent-hover);
+    width: fit-content;
+}
+
+.changeData[open] > summary {
+    margin-bottom: 12px;
+}
+
+.remoteHelp {
+    margin-top: 6px;
+}
+
+.remoteHelp p {
+    margin: 8px 0;
+}
+
+.remoteHelp pre {
+    margin: 0;
+    padding: 10px 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow-x: auto;
+}
+
+.dataForms {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+    gap: 16px;
+}
+
+.dataForm {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.dataForm h3 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.dataForm p {
+    margin: 0;
+    font-size: 14px;
+}
+
+.dataForm input {
+    width: 100%;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 13px;
+}
+
+.formError {
+    color: var(--danger);
+    white-space: pre-line;
+}
+
+.formError[hidden] {
+    display: none;
+}
+
+.startHere .btn {
+    margin-top: 8px;
+}
+
+/* ================= Audit log ================= */
+
+.auditFilters {
+    width: fit-content;
+    margin-bottom: 16px;
+}
+
+.auditPanel {
+    padding: 0;
+    overflow: hidden;
+}
+
+.auditTable {
+    font-size: 14px;
+}
+
+.auditTable tr:first-child th {
+    border-top: none;
+}
+
+.auditTable th:first-child,
+.auditTable td:first-child {
+    border-left: none;
+}
+
+.auditTable th:last-child,
+.auditTable td:last-child {
+    border-right: none;
+}
+
+.auditTable tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.auditDay th {
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--bg);
+}
+
+.auditTime {
+    width: 1%;
+    white-space: nowrap;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.auditAction {
+    display: inline-block;
+    padding: 1px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 999px;
+    background: var(--surface-3);
+    white-space: nowrap;
+}
+
+.auditAction.a-card { background: rgba(75, 123, 236, .22); color: #a9c1f7; }
+.auditAction.a-import { background: rgba(63, 185, 80, .18); color: #8ddc99; }
+.auditAction.a-save { background: rgba(227, 179, 65, .18); color: var(--changed); }
+
+.auditSummary {
+    overflow-wrap: anywhere;
+}
+
+.auditLink {
+    color: inherit;
+    text-decoration: none;
+}
+
+.auditLink:hover {
+    color: var(--accent-hover);
+    text-decoration: underline;
+}
+
+.auditState {
+    width: 1%;
+    white-space: nowrap;
+}
+
+.unsavedTag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--changed);
+}
+
+#auditSubtitle .dot {
+    margin-left: 2px;
+}
+
+.auditMore {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+}
+
+@media (max-width: 560px) {
+    .dataFacts {
+        grid-template-columns: 1fr;
+        gap: 2px;
+    }
+
+    .dataFacts dd {
+        margin-bottom: 10px;
+    }
+
+    .auditTable th:nth-child(2),
+    .auditTable td:nth-child(2) {
+        display: none;
     }
 }

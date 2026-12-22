@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import pytest
 
+import datastore
 import server
 import tcgdex
 from factories import card, copy
@@ -69,23 +70,26 @@ def test_card_count_is_the_highest_card_number(collection):
 
 def test_changed_cards_parses_git_status(sandbox):
     sandbox.git_output = "\0".join([
-        " M data/json/Base_Set/4.json",
-        "A  data/json/Base_Set/12.json",
-        "?? data/json/Jungle/7.json",
-        "R  data/json/Jungle/9.json", "data/json/Jungle/8.json",   # rename: old path follows
-        " M data/json/sets.json",                                  # not a card file
-        " M data/json/card-manager-webapp.zip",
+        " M Pokemon/Base_Set/4.json",
+        "A  Pokemon/Base_Set/12.json",
+        "?? Pokemon/Jungle/7.json",
+        "R  Pokemon/Jungle/9.json", "Pokemon/Jungle/8.json",   # rename: old path follows
+        " M Pokemon/sets.json",                                  # not a card file
+        " M Pokemon/card-manager-webapp.zip",
+        " M audit-log.jsonl",                                    # not counted as a change
         "",
     ])
-    assert server.changed_cards() == {
+    assert datastore.changed_cards() == {
         "available": True,
         "changes": {"Base_Set": [4, 12], "Jungle": [7, 9]},
+        "cards": 4,
+        "files": 6,
     }
 
 
 def test_changed_cards_without_git(sandbox):
     sandbox.git_available = False
-    assert server.changed_cards() == {"available": False, "changes": {}}
+    assert datastore.changed_cards() == {"available": False, "changes": {}, "cards": 0, "files": 0}
 
 
 # ---------- GET /api/... ----------
@@ -115,7 +119,7 @@ def test_api_sets_gives_release_dates_from_cached_set_details(sandbox, fake_tcgd
 
 
 def test_api_set_summary_has_one_entry_per_number(collection, live_server):
-    collection.git_output = " M data/json/Base_Set/2.json\0"
+    collection.git_output = " M Pokemon/Base_Set/2.json\0"
     response = live_server.get("/api/sets/Base_Set")
     assert response.status == 200
     body = response.json()
@@ -145,7 +149,7 @@ def test_api_set_summary_unknown_set_is_404(collection, live_server):
 
 
 def test_api_overview_totals_each_set(collection, live_server):
-    collection.git_output = " M data/json/Jungle/1.json\0"
+    collection.git_output = " M Pokemon/Jungle/1.json\0"
     sets = {s["name"]: s for s in live_server.get("/api/overview").json()["sets"]}
     assert sets["Base_Set"] == {
         "name": "Base_Set", "cards": 5, "owned": 2, "copies": 7, "unreadable": 2,
@@ -167,7 +171,7 @@ def search_hits(live_server, query):
 
 def test_api_search_matches_names_in_every_set(collection, live_server):
     collection.write_card("Jungle", 2, card("Chansey", 3))
-    collection.git_output = " M data/json/Jungle/2.json\0"
+    collection.git_output = " M Pokemon/Jungle/2.json\0"
     body = live_server.get("/api/search?q=chan").json()
     assert [(c["set"], c["card"]) for c in body["cards"]] == [("Base_Set", 5), ("Jungle", 2)]
     hit = body["cards"][0]
@@ -201,9 +205,9 @@ def test_api_search_without_a_query_finds_nothing(collection, live_server, path)
 
 
 def test_api_changes(collection, live_server):
-    collection.git_output = " M data/json/Base_Set/1.json\0"
+    collection.git_output = " M Pokemon/Base_Set/1.json\0"
     assert live_server.get("/api/changes").json() == {
-        "available": True, "changes": {"Base_Set": [1]}}
+        "available": True, "changes": {"Base_Set": [1]}, "cards": 1, "files": 1}
 
 
 def test_api_cache_reports_status_without_downloading(collection, fake_tcgdex, live_server):
@@ -340,7 +344,7 @@ def test_save_writes_the_card_file(collection, live_server):
     data["Name"] = "Alakazam ♂ é"       # non-ASCII is written as-is
     response = live_server.post("/save", {"set": "Base_Set", "card": "1", "data": data})
     assert response.status == 200
-    assert response.json() == {"success": True, "filename": os.path.join("data", "json", "Base_Set", "1.json")}
+    assert response.json() == {"success": True, "filename": "Pokemon/Base_Set/1.json"}
     assert collection.read_card("Base_Set", 1) == data
     text = (collection.data_dir / "Base_Set" / "1.json").read_text(encoding="utf8")
     assert "Alakazam ♂ é" in text and text.startswith('{\n  "Name"')

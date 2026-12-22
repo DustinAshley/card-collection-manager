@@ -3,9 +3,10 @@
 For each set picked on the set selection page, a background job downloads
 every card's details and writes them in this project's card format, with an
 empty "Collection". A set appears only once it is complete: its files are
-built under cache/import/, then moved to data/json/<Set>/ and listed in
-data/tcgdex_sets.json and data/json/sets.json. A set that fails or is stopped
-part-way leaves nothing behind, and existing card files are never touched.
+built under cache/import/, then moved to Pokemon/<Set>/ in the collection
+data and listed in Pokemon/tcgdex_sets.json and Pokemon/sets.json. A set that
+fails or is stopped part-way leaves nothing behind, and existing card files
+are never touched. Each imported set is noted in the audit log.
 """
 from bisect import insort
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +20,7 @@ import time
 import unicodedata
 from urllib.parse import unquote
 
+import datastore
 import tcgdex
 
 ATTEMPTS = 3                     # tries per download before the set is given up
@@ -38,7 +40,15 @@ class Stopped(Exception):
 # ---------- Files ----------
 
 def _sets_file():
-    return os.path.join(tcgdex.DATA_DIR, "sets.json")
+    return datastore.sets_file()
+
+
+def _imported_names():
+    """The set folders in sets.json; none if there's no collection yet."""
+    try:
+        return _read_json(_sets_file(), [])
+    except datastore.NotConfigured:
+        return []
 
 
 def _read_json(path, default):
@@ -77,7 +87,7 @@ def folder_name(name, set_id, taken):
 def catalog():
     """Every set on TCGdex, each with the folder it's imported as (or None),
     then any set in the collection that TCGdex doesn't have."""
-    names = _read_json(_sets_file(), [])
+    names = _imported_names()
     ids = {name: tcgdex.tcgdex_set_id(name) for name in names}
     by_id = {set_id: name for name, set_id in ids.items() if set_id}
     sets = [{**s, "folder": by_id.get(s["id"])} for s in tcgdex.catalog()]
@@ -179,6 +189,8 @@ def start(set_ids):
     """
     if not isinstance(set_ids, list) or not set_ids or not all(isinstance(i, str) for i in set_ids):
         raise ValueError("Pick at least one set to import.")
+    if not datastore.configured():
+        raise ValueError("There's no collection yet: create or connect one in Settings first.")
     if state()["running"]:
         return False
     known = {s["id"]: s for s in catalog()}
@@ -221,7 +233,13 @@ def _run():
             try:
                 folder, count, incomplete = _import_set(entry["id"])
                 _update(entry, status="done", folder=folder, cards=count, incomplete=incomplete)
-                log.info("imported %s: %d cards -> data/json/%s", entry["name"], count, folder)
+                log.info("imported %s: %d cards -> %s/%s", entry["name"], count, datastore.GAME, folder)
+                try:
+                    datastore.audit("import", f"Imported {entry['name']}: {count} card{'s' if count != 1 else ''}, none owned",
+                                    game=datastore.GAME, set=folder, name=entry["name"],
+                                    tcgdex=entry["id"], cards=count)
+                except OSError as e:
+                    log.warning("couldn't write the audit log: %s", e)
             except Stopped:
                 _update(entry, status="stopped")
             except Exception as e:    # one set's trouble shouldn't stop the others
@@ -286,11 +304,12 @@ def _import_set(set_id):
 def _add_set(set_id, set_name, cards):
     """Write the card files, then list the set. Undone if any step fails."""
     names = _read_json(_sets_file(), [])
-    mapping = _read_json(tcgdex.SET_MAP_FILE, {})
+    map_file = datastore.set_map_file()
+    mapping = _read_json(map_file, {})
     folder = folder_name(set_name, set_id, {*names, *mapping})
-    target = os.path.join(tcgdex.DATA_DIR, folder)
+    target = os.path.join(datastore.game_dir(), folder)
     if os.path.exists(target):
-        raise ValueError(f"data/json/{folder} already exists but isn't listed in sets.json. "
+        raise ValueError(f"{datastore.GAME}/{folder} already exists but isn't listed in sets.json. "
                          "Move it away or list it, then try again.")
 
     staging = os.path.join(os.path.dirname(tcgdex.CACHE_DIR), "import", folder)
@@ -303,13 +322,13 @@ def _add_set(set_id, set_name, cards):
             with open(os.path.join(staging, f"{number}.json"), "w", encoding="utf8") as f:
                 json.dump(card, f, indent=2, ensure_ascii=False)
         mapping[folder] = set_id
-        tcgdex._write_atomic(tcgdex.SET_MAP_FILE, _dump(dict(sorted(mapping.items())), 2))
+        tcgdex._write_atomic(map_file, _dump(dict(sorted(mapping.items())), 2))
         shutil.move(staging, target)
         insort(names, folder)
         tcgdex._write_atomic(_sets_file(), _dump(names, 4))
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         shutil.rmtree(target, ignore_errors=True)  # ours: it didn't exist before
-        tcgdex._write_atomic(tcgdex.SET_MAP_FILE, _dump(old_mapping, 2))
+        tcgdex._write_atomic(map_file, _dump(old_mapping, 2))
         raise
     return folder
