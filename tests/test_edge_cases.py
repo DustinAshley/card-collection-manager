@@ -256,6 +256,13 @@ def test_unknown_post_always_gets_its_404(sandbox, live_server):
         assert live_server.post("/nope", {}).status == 404
 
 
+@pytest.mark.parametrize("path", ["/api/cache/stop", "/api/import/stop"])
+def test_stop_requests_with_a_body_always_get_their_answer(sandbox, live_server, path):
+    # Same as the 404 above: a body left unread can cost the client the response.
+    for _ in range(300):
+        assert live_server.post(path, {"reason": "user clicked stop"}).json() == {"success": True}
+
+
 @pytest.mark.parametrize("length", ["abc", "0"])
 def test_unknown_post_with_an_odd_or_empty_length_is_404(sandbox, live_server, length):
     response = live_server.request("POST", "/nope", headers={"Content-Length": length})

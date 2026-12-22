@@ -104,6 +104,7 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.start_prefetch()
             return
         if self.path == "/api/cache/stop":
+            self.discard_body()
             tcgdex.stop_prefetch()
             self.send_json(200, {"success": True})
             return
@@ -111,6 +112,7 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.start_import()
             return
         if self.path == "/api/import/stop":
+            self.discard_body()
             importer.stop()
             self.send_json(200, {"success": True})
             return
