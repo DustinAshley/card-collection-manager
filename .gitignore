@@ -8,6 +8,9 @@
 # Card pictures and set indexes downloaded from TCGdex (re-downloaded on demand)
 /cache/
 
+# Release zips, uploaded to GitHub releases
+/releases/
+
 # Scratch space
 /tmp/
 
