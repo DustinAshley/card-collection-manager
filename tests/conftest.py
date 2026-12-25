@@ -25,6 +25,7 @@ import pytest
 
 import datastore
 import importer
+import prices
 import server
 import tcgdex
 
@@ -34,7 +35,7 @@ import tcgdex
 @pytest.hookimpl(optionalhook=True)   # only called when pytest-html is installed
 def pytest_html_results_summary(prefix, summary, postfix):
     prefix.append('<p><a href="coverage/index.html">Coverage report</a> '
-                  '(lines and branches of server.py, importer.py, tcgdex.py and datastore.py the tests ran)</p>')
+                  '(lines and branches of server.py, importer.py, tcgdex.py, prices.py and datastore.py the tests ran)</p>')
 
 
 # ---------- Sandbox ----------
@@ -116,6 +117,8 @@ def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(importer, "_job", {"running": False})
     monkeypatch.setattr(importer, "_cancel", threading.Event())
     monkeypatch.setattr(importer, "RETRY_DELAY", 0)
+    monkeypatch.setattr(prices, "_job", {"running": False})
+    monkeypatch.setattr(prices, "_cancel", threading.Event())
 
     # Fake git, so the tests don't depend on any real repository: `git status`
     # prints git_output, every other command succeeds and prints nothing.
@@ -150,6 +153,8 @@ def sandbox(tmp_path, monkeypatch):
     # A background prefetch must finish before the patches above are undone.
     tcgdex.stop_prefetch()
     wait_for_prefetch()
+    prices.stop()
+    wait_for_prices()
     assert not blocked, f"test tried to reach the network: {blocked}"
 
 
@@ -181,6 +186,15 @@ def wait_for_prefetch(timeout=10):
             raise AssertionError("prefetch still running")
         time.sleep(0.01)
     return tcgdex.prefetch_state()
+
+
+def wait_for_prices(timeout=10):
+    deadline = time.time() + timeout
+    while prices.state().get("running"):
+        if time.time() > deadline:
+            raise AssertionError("price update still running")
+        time.sleep(0.01)
+    return prices.state()
 
 
 # ---------- Fake TCGdex ----------

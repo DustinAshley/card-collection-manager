@@ -156,6 +156,7 @@ def test_api_overview_totals_each_set(collection, live_server):
         "versions": {"Normal": 6, "Shadowless": 1},
         "languages": {"English": 6, "Japanese": 1},
         "changed": 0,
+        "value": {"tcgplayer": {"total": 0, "priced": 0}, "cardmarket": {"total": 0, "priced": 0}},   # no prices downloaded
     }
     assert sets["Jungle"]["owned"] == 1 and sets["Jungle"]["changed"] == 1
     assert sets["Empty Set"]["cards"] == 0

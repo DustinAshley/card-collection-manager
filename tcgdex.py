@@ -265,26 +265,26 @@ def _read_card(set_name, card_number):
         raise NoImage("card file missing or unreadable")
 
 
-def _match(index, set_id, data):
+def _match(index, set_id, data, need_image=True):
     printed = (data.get("Details") or {}).get("number") or data.get("_file_number")
     card = index.get(card_key(printed))
     if not card:
         raise NoImage(f"no card No. {printed} in TCGdex set {set_id}")
     if name_key(card.get("name")) != name_key(data.get("Name")):
         raise NoImage(f"TCGdex No. {printed} is {card.get('name')!r}, not {data.get('Name')!r}")
-    if not card.get("image"):
+    if need_image and not card.get("image"):
         raise NoImage("TCGdex has no picture of this card")
     return card
 
 
-def find_card(set_name, card_number):
+def find_card(set_name, card_number, need_image=True):
     """The TCGdex card entry for one of our card files."""
     set_id = tcgdex_set_id(set_name)
     if not set_id:
         raise NoImage("this set isn't on TCGdex")
     data = _read_card(set_name, card_number)
     data["_file_number"] = card_number
-    return _match(set_index(set_id), set_id, data)
+    return _match(set_index(set_id), set_id, data, need_image)
 
 
 def image_path(set_name, card_number, size):

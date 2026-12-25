@@ -63,6 +63,7 @@ card-collection-manager/      # this repository: the app
 ├── server.py                 # Local web server (Python 3, no dependencies)
 ├── datastore.py              # Where the collection lives, its git repository, the audit log
 ├── tcgdex.py                 # Fetches and caches card pictures and the list of sets from TCGdex
+├── prices.py                 # Estimates what copies are worth, from the prices TCGdex passes on
 ├── importer.py               # Imports whole sets from TCGdex
 ├── web/                      # Front end, served at /
 │   ├── index.html
@@ -100,7 +101,7 @@ e.g. `DEBUG tcgdex: cached image Base_Set #4 Charizard (low): 19.7 KB in 0.31s <
 Use `py server.py --log-level INFO` to hide those lines.
 
 > **Restart the server after updating the app** whenever `server.py`, `datastore.py`,
-> `tcgdex.py` or `importer.py` change; front-end changes only need a browser refresh.
+> `tcgdex.py`, `prices.py` or `importer.py` change; front-end changes only need a browser refresh.
 
 ### Using it
 
@@ -154,14 +155,16 @@ Use `py server.py --log-level INFO` to hide those lines.
 - The address follows what you're viewing (`/#Base_Set` for a set page,
   `/#Base_Set/4` for a card), so refreshing keeps your place and you can bookmark it.
 - **Add copy** adds a copy to the collection. The pencil edits a copy and the bin
-  removes one, after asking. Each change is written straight to that card's JSON file
+  removes one, after asking. **My value** sets what one copy is worth, in USD or EUR, in
+  place of the market estimate. Each change is written straight to that card's JSON file
   and noted in the audit log.
 - **Yellow dots mark uncommitted changes.** Any card file that differs from the last
   commit in the collection gets a dot on its set in the sidebar, on its tile or row in
   the set page, and an "Uncommitted" badge on the card itself.
 - **Save changes**, at the top of the sidebar, commits everything pending to the
-  collection's git repository, with a message such as *Update 3 cards in Base Set,
-  Jungle* and the audit log entries as its body. It shows how many cards are waiting, and
+  collection's git repository. It asks for a commit message first; the automatic summary
+  and the audit log entries go below it. Leave it blank for an automatic message such as
+  *Update 3 cards in Base Set, Jungle*. It shows how many cards are waiting, and
   reads *All changes saved* when there's nothing to commit. The dots clear once saved.
 - The **audit log** (**Settings → Audit log**, or `/#audit-log`) lists every change made
   through the app, newest first: copies added, edited or removed (with what changed),
@@ -171,6 +174,9 @@ Use `py server.py --log-level INFO` to hide those lines.
 - **Card pictures** come from [TCGdex](https://tcgdex.dev), a free, open Pokémon TCG
   API. The card page shows the picture beside the collection (click it for full size).
   See [Card pictures](#card-pictures) for how they're matched and cached.
+- **Estimated values** appear beside each copy on a card page, in set and search totals and
+  lists, and on the home page. Press **Update prices** on the home page to download prices
+  for every card you own. See [Price estimates](#price-estimates).
 - The Details and Attacks panels show the card's printed information: HP, type,
   weaknesses, retreat cost, abilities and attacks.
 
@@ -185,7 +191,7 @@ Use `py server.py --log-level INFO` to hide those lines.
 | `GET /api/sets/<set>` | Per-card summary of a set (name, copies by version, uncommitted flag) |
 | `GET /api/search?q=<text>` | Cards in every set whose name contains the text, or whose card/printed number is exactly it |
 | `GET /api/changes` | Card files with uncommitted changes, from `git status`, with counts |
-| `POST /api/changes/save` | Commits every pending change in the collection |
+| `POST /api/changes/save` | Commits every pending change in the collection; `{"message": ...}` is optional |
 | `GET /api/data`    | Where the collection lives, its git branch, remote and last commit |
 | `POST /api/data/init` | `{"path": ...}`: creates a new collection there and uses it |
 | `POST /api/data/connect` | `{"path": ...}`: uses an existing collection |
@@ -200,6 +206,10 @@ Use `py server.py --log-level INFO` to hide those lines.
 | `GET /api/import`  | Progress of the running or last import           |
 | `POST /api/import` | Starts importing sets in the background: `{"sets": ["ex1", ...]}` (TCGdex ids) |
 | `POST /api/import/stop` | Stops the import; sets already finished are kept |
+| `GET /api/prices`  | The markets, condition factors, and price update progress |
+| `GET /api/prices/<set>/<card>` | Estimated value of each copy of a card, on both markets |
+| `POST /api/prices/update` | Downloads owned cards' prices in the background: `{"sets": [...] or "all"}` |
+| `POST /api/prices/stop` | Stops the price update                          |
 | `POST /save`       | Writes `Pokemon/<set>/<card>.json` and logs the change |
 
 `/save` expects `{"set": "<set folder>", "card": <number>, "data": {...}}`. It only
@@ -233,6 +243,35 @@ those two show none.
   Pikachu World Collection 1998 (not on TCGdex), and Neo Destiny #114 (its file holds
   Dark Raichu, which isn't a Neo Destiny card).
 
+### Price estimates
+
+TCGdex passes on prices from **TCGplayer** (USD, the default) and **Cardmarket** (EUR).
+Choose between them on the home page or any card page you own a copy of.
+
+**Neither has prices by condition.** The app takes the price of the copy's printing and
+multiplies it by a rule of thumb of its own, `CONDITION_FACTORS` in `prices.py`:
+
+| Mint | Near Mint | Excellent | Good | Played | Damaged |
+| ---- | --------- | --------- | ---- | ------ | ------- |
+| 100% | 100%      | 80%       | 60%  | 40%    | 25%     |
+
+Treat the result as a rough guide, above all for valuable vintage cards, where condition
+matters most.
+
+- **Version**: *Normal* uses the unlimited or regular price. *1st Edition* uses the 1st
+  Edition price, or the reverse holo price for sets without 1st Editions. Cardmarket
+  often sells both under one product, so it rarely has a 1st Edition price. *Promotional*
+  is priced only in promo sets, and *Special* never.
+- **Language**: TCGplayer prices are used for English copies, Cardmarket's for English and
+  German. Japanese copies get no estimate.
+- **Your own value**, entered as **My value** when adding or editing a copy, replaces the
+  estimate and isn't scaled by condition. It counts only while the market with the same
+  currency is chosen, since the app has no exchange rates.
+- A copy without a matching price shows "–" with the reason, and isn't in the totals. Totals say how
+  many copies they cover.
+- Prices are cached under `cache/tcgdex/prices/`. A card page refreshes prices over a day
+  old; totals use the last ones downloaded.
+
 ## Card data format
 
 Each card file (`Pokemon/<Set_Name>/<number>.json` in the collection) has three parts:
@@ -253,7 +292,8 @@ Each card file (`Pokemon/<Set_Name>/<number>.json` in the collection) has three 
 ```
 
 - **`Collection`** holds what you own. Each entry is one condition, language and
-  version combination, with a quantity. An empty array means you don't own the card.
+  version combination, with a quantity. It may also have `notes`, and your own `value` for
+  one copy with its `currency` (`"value": "12.50", "currency": "USD"`). An empty array means you don't own the card.
 - **`Details`** holds the card's printed information. Its format follows
   [PokemonTCG/pokemon-tcg-data](https://github.com/PokemonTCG/pokemon-tcg-data).
 

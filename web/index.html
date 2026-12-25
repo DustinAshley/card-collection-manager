@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Collection Viewer</title>
         <!-- ?v= forces browsers to fetch fresh copies; bump it when these files change. -->
-        <link rel="stylesheet" href="style.css?v=27">
+        <link rel="stylesheet" href="style.css?v=29">
     </head>
     <body>
         <aside id="sidebar">
@@ -17,7 +17,7 @@
             </div>
             <!-- Commits every pending card change to the collection's git repository. -->
             <div id="saveBar" class="saveBar" hidden>
-                <button id="saveChangesBtn" class="saveChangesBtn" onclick="saveChanges()" disabled></button>
+                <button id="saveChangesBtn" class="saveChangesBtn" onclick="askSaveMessage()" disabled></button>
             </div>
             <div class="sidebarSearch" role="search">
                 <span class="searchIcon" aria-hidden="true"></span>
@@ -94,6 +94,16 @@
                         <option>Special</option>
                         <option>Promotional</option>
                     </select>
+                    <label for="copyValue">My value</label>
+                    <div class="valueField">
+                        <input id="copyValue" type="number" min="0" step="0.01" inputmode="decimal"
+                               placeholder="Optional" aria-describedby="copyValueHint">
+                        <select id="copyCurrency" aria-label="Currency of my value">
+                            <option>USD</option>
+                            <option>EUR</option>
+                        </select>
+                    </div>
+                    <p id="copyValueHint" class="fieldHint muted">For one copy. Used instead of the market estimate.</p>
                 </div>
                 <div class="modalActions">
                     <button class="btn" onclick="closeModal()">Cancel</button>
@@ -105,8 +115,11 @@
         <!-- Confirms a set import; filled in by confirmImport(). -->
         <dialog id="importDialog" aria-labelledby="importDialogTitle"></dialog>
 
+        <!-- Asks for a commit message; filled in by askSaveMessage(). -->
+        <dialog id="saveDialog" aria-labelledby="saveDialogTitle"></dialog>
+
         <div id="toast" role="status"></div>
         <div id="tooltip" role="tooltip"></div>
-        <script src="app.js?v=26"></script>
+        <script src="app.js?v=28"></script>
     </body>
 </html>

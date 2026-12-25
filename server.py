@@ -8,7 +8,7 @@ the collection data, see datastore.py) at "/data/", plus:
     GET  /api/sets/<set>    per-card summary of one set (for the set page)
     GET  /api/search?q=...  cards in any set whose name or number matches
     GET  /api/changes       card files with uncommitted changes (git status)
-    POST /api/changes/save  commit every pending change to the data repository
+    POST /api/changes/save  {"message": ...} (optional): commit every pending change
     GET  /api/data          where the collection data lives, and its git status
     POST /api/data/init     {"path": ...}: create a new collection there and use it
     POST /api/data/connect  {"path": ...}: use an existing collection
@@ -24,6 +24,10 @@ the collection data, see datastore.py) at "/data/", plus:
     GET  /api/import        progress of the running or last set import
     POST /api/import        {"sets": [TCGdex set ids]}: add sets, with nothing owned
     POST /api/import/stop   stop the import after the sets already finished
+    GET  /api/prices        the markets, condition factors and price update progress
+    GET  /api/prices/<set>/<n>  estimated value of each copy of a card
+    POST /api/prices/update {"sets": [...] | "all"}: download owned cards' prices
+    POST /api/prices/stop   stop the running price update
     POST /save              write a card's JSON back to disk (and log it in the audit log)
 
 Usage:  py server.py [--host 127.0.0.1] [--port 8000] [--log-level DEBUG|INFO|WARNING]
@@ -40,6 +44,7 @@ import unicodedata
 
 import datastore
 import importer
+import prices
 import tcgdex
 
 PORT = 8000
@@ -90,6 +95,11 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(200, datastore.status())
         elif url_path == "/api/audit":
             self.send_audit(parse_qs(url.query))
+        elif url_path == "/api/prices":
+            self.send_json(200, {"markets": prices.MARKETS, "factors": prices.CONDITION_FACTORS,
+                                 "update": prices.state()})
+        elif url_path.startswith("/api/prices/"):
+            self.send_prices(unquote(url_path[len("/api/prices/"):]))
         elif url_path.startswith("/api/image/"):
             size = parse_qs(url.query).get("size", ["high"])[0]
             self.send_image(unquote(url_path[len("/api/image/"):]), size)
@@ -120,6 +130,14 @@ class CardHandler(SimpleHTTPRequestHandler):
             tcgdex.stop_prefetch()
             self.send_json(200, {"success": True})
             return
+        if self.path == "/api/prices/update":
+            self.start_price_update()
+            return
+        if self.path == "/api/prices/stop":
+            self.discard_body()
+            prices.stop()
+            self.send_json(200, {"success": True})
+            return
         if self.path == "/api/import":
             self.start_import()
             return
@@ -132,7 +150,6 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.change_data_folder(self.path.rsplit("/", 1)[1])
             return
         if self.path == "/api/changes/save":
-            self.discard_body()
             self.save_changes()
             return
         if self.path != "/save":
@@ -204,9 +221,11 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"success": True, "data": info})
 
     def save_changes(self):
-        """POST /api/changes/save: commit everything pending in the data repository."""
+        """POST /api/changes/save, {"message": ...} (optional): commit everything
+        pending in the data repository."""
+        note = self.read_json_body().get("message")
         try:
-            result = datastore.save_changes()
+            result = datastore.save_changes(note if isinstance(note, str) else "")
         except datastore.NotConfigured as e:
             self.send_json(409, {"success": False, "message": str(e)})
         except datastore.GitError as e:
@@ -269,6 +288,31 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(502, {"message": str(e)})
             return
         self.send_file(path, "image/webp")
+
+    def send_prices(self, card_path):
+        """/api/prices/<set>/<n>: 404 when the card isn't on TCGdex, 502 if offline."""
+        set_name, _, number = card_path.partition("/")
+        if set_name not in set_names() or not number.isdecimal():
+            self.send_json(400, {"message": "Expected /api/prices/<set>/<number>"})
+            return
+        try:
+            collection = read_collection(set_name, int(number))
+            self.send_json(200, prices.card_estimates(set_name, int(number), collection))
+        except tcgdex.NoImage as e:
+            self.send_json(404, {"message": f"No prices: {e}"})
+        except tcgdex.Unavailable as e:
+            self.send_json(502, {"message": str(e)})
+
+    def start_price_update(self):
+        wanted = self.read_json_body().get("sets", "all")
+        names = [n for n in set_names() if wanted == "all" or (isinstance(wanted, list) and n in wanted)]
+        cards = owned_cards(names)
+        if not cards:
+            self.send_json(400, {"success": False, "message": "No owned cards to price."})
+        elif prices.start_update(cards):
+            self.send_json(200, {"success": True})
+        else:
+            self.send_json(409, {"success": False, "message": "A price update is already running."})
 
     def send_symbol(self, set_name):
         """/api/symbol/<set>: the set's symbol (.png); 404 if it has none, 502 if offline."""
@@ -353,6 +397,21 @@ def card_count(name):
     )
 
 
+def read_collection(set_name, number):
+    """The card file's Collection; empty if the file is missing or unreadable."""
+    try:
+        with open(os.path.join(datastore.game_dir(), set_name, f"{number}.json"), encoding="utf8") as f:
+            return json.load(f).get("Collection", [])
+    except (OSError, ValueError):
+        return []
+
+
+def owned_cards(names):
+    """(set name, card number) of every card in these sets with a copy owned."""
+    return [(name, number) for name in names for number in range(1, card_count(name) + 1)
+            if any(prices.quantity_of(item) for item in read_collection(name, number))]
+
+
 def list_sets():
     """Sets from sets.json, each with its card count and TCGdex release date (or None)."""
     return [{"name": name, "count": card_count(name), "released": tcgdex.release_date(name)}
@@ -380,6 +439,7 @@ def set_summary(name):
             cards.append(entry)
             continue
         entry.update(summarize_card(data))
+        entry["value"] = prices.cached_value(name, number, entry["collection"])
         cards.append(entry)
     return {"name": name, "cards": cards}
 
@@ -428,7 +488,8 @@ def overview():
     result = []
     for name in set_names():
         totals = {"name": name, "cards": 0, "owned": 0, "copies": 0, "unreadable": 0,
-                  "versions": {}, "languages": {}, "changed": len(changes.get(name, []))}
+                  "versions": {}, "languages": {}, "changed": len(changes.get(name, [])),
+                  "value": prices.empty_value()}
         for number in range(1, card_count(name) + 1):
             totals["cards"] += 1
             try:
@@ -438,6 +499,7 @@ def overview():
                 totals["unreadable"] += 1
                 continue
             totals["copies"] += card["copies"]
+            prices.add_value(totals["value"], prices.cached_value(name, number, card["collection"]))
             totals["owned"] += card["copies"] > 0
             for field in ("versions", "languages"):
                 for key, count in card[field].items():
@@ -476,7 +538,8 @@ def search(query):
             if (q in fold(summary["name"])
                     or number == str(card)
                     or (number and number == fold(summary["number"]))):
-                cards.append({"set": name, "card": card, "changed": card in changed, **summary})
+                cards.append({"set": name, "card": card, "changed": card in changed, **summary,
+                              "value": prices.cached_value(name, card, summary["collection"])})
     return {"query": query, "cards": cards}
 
 
