@@ -20,6 +20,7 @@ Card edits are written to disk straight away; save_changes() commits whatever
 is pending, with a message built from the audit log entries since the last
 commit.
 """
+from collections import Counter
 from datetime import datetime
 import json
 import os
@@ -359,12 +360,15 @@ def _describe(key):
 
 
 def _copy_values(collection):
-    """What the user says each kind of copy is worth: {copy key: ["12.50 USD"]}."""
+    """What the user says each kind of copy is worth: {copy key: Counter of
+    "12.50 USD", or "" for an entry without a value}."""
     values = {}
     for item in collection or []:
-        if isinstance(item, dict) and item.get("value") not in (None, ""):
-            values.setdefault(_copy_key(item), []).append(f"{item['value']} {item.get('currency') or 'USD'}")
-    return {key: sorted(found) for key, found in values.items()}
+        if isinstance(item, dict):
+            valued = item.get("value") not in (None, "")
+            text = f"{item['value']} {item.get('currency') or 'USD'}" if valued else ""
+            values.setdefault(_copy_key(item), Counter())[text] += 1
+    return values
 
 
 def describe_collection_change(before, after):
@@ -380,11 +384,14 @@ def describe_collection_change(before, after):
     parts = removed + added          # an edited copy reads "removed 1 X; added 1 Y"
     old_values, new_values = _copy_values(before), _copy_values(after)
     for key in sorted(new):
-        if old_values.get(key) == new_values.get(key):
-            continue
-        if key in new_values:
-            parts.append(f"valued {_describe(key)} at {' and '.join(new_values[key])}")
-        else:
+        # Entries that didn't change cancel out, so a removed one isn't
+        # mistaken for one whose value was cleared.
+        gone = old_values.get(key, Counter()) - new_values[key]
+        came = new_values[key] - old_values.get(key, Counter())
+        valued = sorted(text for text in came if text)
+        if valued:
+            parts.append(f"valued {_describe(key)} at {' and '.join(valued)}")
+        if came[""] and any(gone):
             parts.append(f"cleared the value of {_describe(key)}")
     if not parts and before != after:
         parts.append("edited copy details")

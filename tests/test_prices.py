@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+import datastore
 import prices
 import server
 import tcgdex
@@ -219,8 +220,38 @@ def test_api_update_refusals(priced, live_server, monkeypatch):
 def test_api_stop(priced, live_server):
     assert live_server.post("/api/prices/stop").status == 200
     assert prices._cancel.is_set()
-    prices._update_one(("Neo_Genesis", 1))        # does nothing once stopped
+    prices._update_one(("Neo_Genesis", 1), datastore.DATA_ROOT)        # does nothing once stopped
     assert priced.requests == []
+
+
+def test_connecting_another_collection_stops_the_update(tmp_path, monkeypatch):
+    fetched = []
+
+    def switch(*card):                            # another collection is connected during the first lookup
+        fetched.append(card)
+        monkeypatch.setattr(datastore, "DATA_ROOT", str(tmp_path / "other"))
+        return {"fetched": time.time()}
+    monkeypatch.setattr(prices, "fetch", switch)
+    monkeypatch.setattr(tcgdex, "WORKERS", 1)
+    prices.start_update([("A", 1), ("A", 2), ("A", 3)])
+    done = wait_for_prices()
+    assert fetched == [("A", 1)]
+    assert done["cancelled"] and (done["done"], done["failed"], done["unmatched"]) == (1, 0, 0)
+
+
+def test_overview_says_which_price_update_it_includes(priced, live_server, monkeypatch):
+    assert live_server.get("/api/overview").json()["prices_finished"] is None
+    prices.start_update([("Neo_Genesis", 1)])
+    finished = wait_for_prices()["finished"]
+    assert live_server.get("/api/overview").json()["prices_finished"] == finished
+
+    real = prices.cached_value
+
+    def finish_meanwhile(*args):                  # an update ends while the totals are being added up
+        prices._job["finished"] = finished + 1
+        return real(*args)
+    monkeypatch.setattr(prices, "cached_value", finish_meanwhile)
+    assert live_server.get("/api/overview").json()["prices_finished"] == finished
 
 
 def test_one_broken_card_does_not_end_the_update(monkeypatch):

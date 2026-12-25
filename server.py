@@ -483,7 +483,13 @@ def summarize_card(data):
 
 
 def overview():
-    """Totals per set: cards, owned, copies, and copies by version and language."""
+    """Totals per set: cards, owned, copies, and copies by version and language.
+
+    "prices_finished" is when the last price update ended (None if none has, or
+    one is running), as of before the totals were added up: if /api/prices
+    gives another time, these values are out of date.
+    """
+    prices_finished = prices.state().get("finished")
     changes = datastore.changed_cards()["changes"]
     result = []
     for name in set_names():
@@ -505,7 +511,7 @@ def overview():
                 for key, count in card[field].items():
                     totals[field][key] = totals[field].get(key, 0) + count
         result.append(totals)
-    return {"sets": result}
+    return {"sets": result, "prices_finished": prices_finished}
 
 
 def fold(text):

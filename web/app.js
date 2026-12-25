@@ -471,22 +471,32 @@ const valueText = value => value?.priced
 // The home page's Estimated value panel, with the price update's progress.
 let priceTimer = null;
 let homeValue = null;        // { total, priced, copies } of the open home page
-async function pollPrices(wasRunning = false) {
+let homePricesFinished;      // when the last price update those totals include ended, or null
+async function pollPrices() {
     clearTimeout(priceTimer);
     let update;
     try {
-        update = (await (await fetch("/api/prices")).json()).update;
+        const response = await fetch("/api/prices");
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        update = (await response.json()).update;
     } catch (e) {
         console.error("pollPrices() failed:", e);
+        if (view === "home") schedulePricePoll(4000);
         return;
     }
     if (view !== "home") return;
-    if (wasRunning && !update.running) {
-        openHome();              // the totals have changed
+    // (undefined: the server is older than this page, and doesn't say)
+    if (!update.running && homePricesFinished !== undefined && (update.finished ?? null) !== homePricesFinished) {
+        openHome();              // an update ended since the totals were added up
         return;
     }
     renderPricePanel(update);
-    if (update.running) priceTimer = setTimeout(() => pollPrices(true), 1000);
+    if (update.running) schedulePricePoll(1000);
+}
+
+function schedulePricePoll(delay) {
+    clearTimeout(priceTimer);
+    priceTimer = setTimeout(pollPrices, delay);
 }
 
 function renderPricePanel(update) {
@@ -531,7 +541,7 @@ async function startPriceUpdate() {
         showToast("Couldn't update the prices.", true);
         return;
     }
-    pollPrices(true);
+    pollPrices();
 }
 
 async function stopPriceUpdate() {
@@ -610,6 +620,7 @@ async function openHome() {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (view !== "home") return;
+        homePricesFinished = data.prices_finished;
         renderHome(data.sets);
         pollCache();
         pollPrices();

@@ -270,7 +270,8 @@ matters most.
 - A copy without a matching price shows "–" with the reason, and isn't in the totals. Totals say how
   many copies they cover.
 - Prices are cached under `cache/tcgdex/prices/`. A card page refreshes prices over a day
-  old; totals use the last ones downloaded.
+  old; totals use the last ones downloaded. Connecting another collection stops a price
+  update that's still running.
 
 ## Card data format
 

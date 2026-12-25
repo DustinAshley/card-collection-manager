@@ -28,6 +28,7 @@ import os
 import threading
 import time
 
+import datastore
 import tcgdex
 
 MAX_AGE = 24 * 3600              # seconds; the markets' prices change about daily
@@ -295,7 +296,11 @@ def _bump(**counts):
 
 def start_update(cards):
     """Download the prices of the given (set name, card number) pairs in the
-    background, skipping fresh ones. False if an update is already running."""
+    background, skipping fresh ones. False if an update is already running.
+
+    Card files are looked up in the current collection, so the update stops if
+    another one is connected.
+    """
     with _job_lock:
         if _job.get("running"):
             return False
@@ -303,7 +308,7 @@ def start_update(cards):
         _job.clear()
         _job.update({"running": True, "total": len(cards), "done": 0, "failed": 0, "unmatched": 0,
                      "started": time.time(), "finished": None, "cancelled": False})
-    threading.Thread(target=_run_update, args=(list(cards),), name="price-update", daemon=True).start()
+    threading.Thread(target=_run_update, args=(list(cards), datastore.DATA_ROOT), name="price-update", daemon=True).start()
     return True
 
 
@@ -311,7 +316,10 @@ def stop():
     _cancel.set()
 
 
-def _update_one(card):
+def _update_one(card, root):
+    if datastore.DATA_ROOT != root and not _cancel.is_set():
+        log.info("price update stopped: another collection was connected")
+        _cancel.set()
     if _cancel.is_set():
         return
     try:
@@ -326,10 +334,10 @@ def _update_one(card):
     _bump(done=1)
 
 
-def _run_update(cards):
+def _run_update(cards, root):
     try:
         with ThreadPoolExecutor(max_workers=tcgdex.WORKERS, thread_name_prefix="prices") as pool:
-            list(pool.map(_update_one, cards))
+            list(pool.map(lambda card: _update_one(card, root), cards))
     finally:
         with _job_lock:
             _job.update(running=False, finished=time.time(), cancelled=_cancel.is_set())
