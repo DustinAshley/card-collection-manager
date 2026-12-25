@@ -1,5 +1,6 @@
 """prices.py: estimates from market prices, their cache, the background update and the API."""
 import json
+import os
 import time
 
 import pytest
@@ -138,6 +139,43 @@ def test_an_unreadable_answer_counts_as_unavailable(priced):
     priced.responses[priced.card_url] = b"<html>"
     with pytest.raises(tcgdex.Unavailable):
         prices.fetch("Neo_Genesis", 1)
+
+
+def test_an_unreadable_set_list_counts_as_unavailable(priced, live_server):
+    priced.responses[f"{tcgdex.API}/sets/neo1"] = b"<html>"
+    with pytest.raises(tcgdex.Unavailable):
+        prices.fetch("Neo_Genesis", 1)
+    assert live_server.get("/api/prices/Neo_Genesis/1").status == 502
+    assert live_server.get("/api/image/Neo_Genesis/1?size=low").status == 502
+
+
+def test_cached_prices_are_not_reused_for_another_card(priced, sandbox):
+    """As when switching to a collection with another card under the same set and number."""
+    prices.fetch("Neo_Genesis", 1)
+    owned = [copy(1)]
+    assert prices.cached_value("Neo_Genesis", 1, owned)["tcgplayer"]["priced"] == 1
+
+    sandbox.write_card("Neo_Genesis", 1, card("Azumarill", 2, owned))
+    assert prices.cached_value("Neo_Genesis", 1, owned)["tcgplayer"]["priced"] == 0
+    priced.offline = True
+    with pytest.raises(tcgdex.Unavailable):             # not Ampharos's prices, even offline
+        prices.fetch("Neo_Genesis", 1)
+    priced.offline = False
+    priced.responses[f"{tcgdex.API}/cards/neo1-2"] = json.dumps(
+        {"pricing": {"tcgplayer": {"normal": {"marketPrice": 2}}}}).encode()
+    prices.fetch("Neo_Genesis", 1)
+    assert prices.cached_value("Neo_Genesis", 1, owned)["tcgplayer"]["total"] == 2
+
+
+def test_cached_prices_need_the_set_list_to_be_checked(priced, monkeypatch):
+    prices.fetch("Neo_Genesis", 1)
+    monkeypatch.setattr(tcgdex, "_indexes", {})
+    assert prices.cached("Neo_Genesis", 1)               # read from disk
+    monkeypatch.setattr(tcgdex, "_indexes", {})
+    os.remove(tcgdex._index_path("neo1"))
+    before = len(priced.requests)
+    assert prices.cached("Neo_Genesis", 1) is None
+    assert len(priced.requests) == before
 
 
 # ---------- API ----------

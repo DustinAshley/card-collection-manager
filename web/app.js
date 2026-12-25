@@ -1668,7 +1668,7 @@ function goToSearch(text, force = false) {
 // Jump to the search box with "/" from anywhere but a text field.
 document.addEventListener("keydown", e => {
     if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || isModalOpen()
-            || document.querySelector("dialog[open]")
+            || isDialogOpen()
             || e.target.closest("input, select, textarea")) return;
     e.preventDefault();
     toggleSidebar(true);
@@ -2782,6 +2782,7 @@ document.addEventListener("keydown", e => {
         if (e.key === "Escape") closeModal();
         return;
     }
+    if (isDialogOpen()) return;     // it closes itself on Escape
     if (e.key === "Escape") {
         toggleSidebar(false);
         return;
@@ -2842,11 +2843,17 @@ function editCollectionEntry(index) {
 // The user's own value of a copy; its currency starts as the chosen market's.
 function setValueFields(item) {
     document.getElementById("copyValue").value = item.value ?? "";
-    setSelectValue("copyCurrency", item.value ? item.currency ?? "USD" : MARKETS[priceMarket].currency);
+    const valued = (item.value ?? "") !== "";      // 0 is a value too
+    setSelectValue("copyCurrency", valued ? item.currency ?? "USD" : MARKETS[priceMarket].currency);
 }
 
 function isModalOpen() {
     return document.body.classList.contains("modalOpen");
+}
+
+// Whether a <dialog> (save, import) is open.
+function isDialogOpen() {
+    return document.querySelector("dialog[open]") !== null;
 }
 
 function openModal(title) {
@@ -2892,7 +2899,6 @@ function saveCollectionEntry() {
             ...item
         };
     }
-    currentPrices = null;     // worked out again once saved
     saveCard();
     closeModal();
     render();
@@ -2907,13 +2913,16 @@ function removeCollectionEntry(index) {
         return;
     }
     currentCardData.Collection.splice(index, 1);
-    currentPrices = null;
     saveCard();
     render();
 }
 
 async function saveCard() {
     const saved = `${currentSet.name}/${currentCard}`;
+    // Prices match copies by position, so any already on their way no longer fit.
+    // They're asked for again once the last save is done.
+    const request = ++priceRequest;
+    currentPrices = null;
     try {
         const response = await fetch("/save", {
             method: "POST",
@@ -2927,7 +2936,7 @@ async function saveCard() {
         const result = await response.json().catch(() => ({}));
         if (response.ok && result.success) {
             showToast("Saved");
-            if (view === "card" && saved === `${currentSet.name}/${currentCard}`) loadPrices();
+            if (request === priceRequest && view === "card" && saved === `${currentSet.name}/${currentCard}`) loadPrices();
             refreshChanges();   // the card is now uncommitted: show its yellow dots
         } else {
             showToast(result.message ?? "Save failed.", true);

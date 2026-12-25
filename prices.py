@@ -67,14 +67,25 @@ def _path(set_name, card_number):
     return os.path.join(tcgdex.CACHE_DIR, "prices", set_name, f"{card_number}.json")
 
 
-def cached(set_name, card_number):
-    """The card's cached prices, however old, or None."""
+def cached(set_name, card_number, entry=None):
+    """The card's cached prices, however old, or None.
+
+    Another collection can have a different card under the same set and number
+    (and a card file can be corrected), so prices only count if they're for
+    the TCGdex card this one is now: entry, or looked up without downloading.
+    """
     try:
         with open(_path(set_name, card_number), encoding="utf8") as f:
             record = json.load(f)
     except (OSError, ValueError):
         return None
-    return record if isinstance(record, dict) and "fetched" in record else None
+    if not isinstance(record, dict) or "fetched" not in record:
+        return None
+    try:
+        entry = entry or tcgdex.find_card(set_name, card_number, need_image=False, fetch=False)
+    except (tcgdex.NoImage, tcgdex.Unavailable):
+        return None
+    return record if record.get("id") == entry["id"] else None
 
 
 def is_fresh(record):
@@ -87,11 +98,11 @@ def fetch(set_name, card_number):
     If TCGdex can't be reached, older prices are used; without any this raises
     tcgdex.Unavailable. Raises tcgdex.NoImage if the card isn't on TCGdex.
     """
-    record = cached(set_name, card_number)
+    entry = tcgdex.find_card(set_name, card_number, need_image=False)
+    record = cached(set_name, card_number, entry)
     if is_fresh(record):
         return record
     try:
-        entry = tcgdex.find_card(set_name, card_number, need_image=False)
         try:
             details = tcgdex.card_details(entry["id"])
         except ValueError as e:

@@ -165,7 +165,10 @@ def set_index(set_id, fetch=True):
                 return None
             started = time.time()
             raw = _fetch(f"{API}/sets/{set_id}")
-            data = json.loads(raw)
+            try:
+                data = json.loads(raw)
+            except ValueError as e:
+                raise Unavailable(f"TCGdex sent an unreadable answer: {e}")
             _write_atomic(path, raw)
             log.debug("cached set list %s: %d cards, %.1f KB in %.2fs",
                       set_id, len(data.get("cards", [])), len(raw) / 1024, time.time() - started)
@@ -277,14 +280,21 @@ def _match(index, set_id, data, need_image=True):
     return card
 
 
-def find_card(set_name, card_number, need_image=True):
-    """The TCGdex card entry for one of our card files."""
+def find_card(set_name, card_number, need_image=True, fetch=True):
+    """The TCGdex card entry for one of our card files.
+
+    With fetch False this never downloads, and raises Unavailable if the
+    set's list isn't cached yet.
+    """
     set_id = tcgdex_set_id(set_name)
     if not set_id:
         raise NoImage("this set isn't on TCGdex")
     data = _read_card(set_name, card_number)
     data["_file_number"] = card_number
-    return _match(set_index(set_id), set_id, data, need_image)
+    index = set_index(set_id, fetch=fetch)
+    if index is None:
+        raise Unavailable("the set's card list isn't downloaded yet")
+    return _match(index, set_id, data, need_image)
 
 
 def image_path(set_name, card_number, size):
