@@ -62,6 +62,10 @@ class NoEstimate(Exception):
     """There's no price for this copy (the message says why)."""
 
 
+class Stopped(Exception):
+    """The background update was stopped partway through a card."""
+
+
 # ---------- Downloading and caching ----------
 
 def _path(set_name, card_number):
@@ -93,16 +97,18 @@ def is_fresh(record):
     return record is not None and time.time() - record["fetched"] < MAX_AGE
 
 
-def fetch(set_name, card_number):
+def fetch(set_name, card_number, check=lambda: None):
     """The card's prices, downloaded if they're missing or old.
 
     If TCGdex can't be reached, older prices are used; without any this raises
     tcgdex.Unavailable. Raises tcgdex.NoImage if the card isn't on TCGdex.
+    check is called before downloading and before saving; it can raise to stop.
     """
     entry = tcgdex.find_card(set_name, card_number, need_image=False)
     record = cached(set_name, card_number, entry)
     if is_fresh(record):
         return record
+    check()
     try:
         try:
             details = tcgdex.card_details(entry["id"])
@@ -113,6 +119,7 @@ def fetch(set_name, card_number):
             raise
         log.warning("using older prices for %s #%s: %s", set_name, card_number, e)
         return record
+    check()
     record = {
         "fetched": time.time(),
         "id": entry["id"],
@@ -316,21 +323,33 @@ def stop():
     _cancel.set()
 
 
-def _update_one(card, root):
+def _stopped(root):
+    """Whether to stop: the user asked, or root is no longer the open collection."""
     if datastore.DATA_ROOT != root and not _cancel.is_set():
         log.info("price update stopped: another collection was connected")
         _cancel.set()
-    if _cancel.is_set():
-        return
+    return _cancel.is_set()
+
+
+def _update_one(card, root):
+    def check():
+        if _stopped(root):
+            raise Stopped()
     try:
-        if not is_fresh(fetch(*card)):       # TCGdex is unreachable; kept the older prices
+        check()
+        if not is_fresh(fetch(*card, check=check)):     # TCGdex is unreachable; kept the older prices
             _bump(failed=1)
-    except tcgdex.NoImage as e:
-        log.info("no prices for %s #%s: %s", *card, e)
-        _bump(unmatched=1)
+    except Stopped:
+        return
     except Exception as e:                   # one bad card shouldn't end the update
-        log.warning("couldn't get prices for %s #%s: %s", *card, e)
-        _bump(failed=1)
+        if _stopped(root):                   # it may have been looked up in the wrong collection
+            return
+        if isinstance(e, tcgdex.NoImage):
+            log.info("no prices for %s #%s: %s", *card, e)
+            _bump(unmatched=1)
+        else:
+            log.warning("couldn't get prices for %s #%s: %s", *card, e)
+            _bump(failed=1)
     _bump(done=1)
 
 
@@ -339,5 +358,6 @@ def _run_update(cards, root):
         with ThreadPoolExecutor(max_workers=tcgdex.WORKERS, thread_name_prefix="prices") as pool:
             list(pool.map(lambda card: _update_one(card, root), cards))
     finally:
+        cancelled = _stopped(root)           # also if it happened during the last cards
         with _job_lock:
-            _job.update(running=False, finished=time.time(), cancelled=_cancel.is_set())
+            _job.update(running=False, finished=time.time(), cancelled=cancelled)

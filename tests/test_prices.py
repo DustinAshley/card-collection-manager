@@ -227,7 +227,7 @@ def test_api_stop(priced, live_server):
 def test_connecting_another_collection_stops_the_update(tmp_path, monkeypatch):
     fetched = []
 
-    def switch(*card):                            # another collection is connected during the first lookup
+    def switch(*card, check):                            # another collection is connected during the first lookup
         fetched.append(card)
         monkeypatch.setattr(datastore, "DATA_ROOT", str(tmp_path / "other"))
         return {"fetched": time.time()}
@@ -237,6 +237,29 @@ def test_connecting_another_collection_stops_the_update(tmp_path, monkeypatch):
     done = wait_for_prices()
     assert fetched == [("A", 1)]
     assert done["cancelled"] and (done["done"], done["failed"], done["unmatched"]) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("during, downloads", [("lookup", 0), ("download", 1), ("failed lookup", 0)])
+def test_connecting_another_collection_stops_cards_in_progress(priced, tmp_path, monkeypatch, during, downloads):
+    """Even with one card, already past the first check when the switch happens."""
+    def switching(real, error=None):
+        def call(*args, **kwargs):
+            result = real(*args, **kwargs)
+            monkeypatch.setattr(datastore, "DATA_ROOT", str(tmp_path / "other"))
+            if error:
+                raise error
+            return result
+        return call
+    if during == "download":
+        monkeypatch.setattr(tcgdex, "card_details", switching(tcgdex.card_details))
+    else:
+        error = tcgdex.NoImage("card file missing") if during == "failed lookup" else None
+        monkeypatch.setattr(tcgdex, "find_card", switching(tcgdex.find_card, error))
+    prices.start_update([("Neo_Genesis", 1)])
+    done = wait_for_prices()
+    assert done["cancelled"] and (done["done"], done["failed"], done["unmatched"]) == (0, 0, 0)
+    assert priced.requests.count(priced.card_url) == downloads
+    assert not os.path.exists(prices._path("Neo_Genesis", 1))
 
 
 def test_overview_says_which_price_update_it_includes(priced, live_server, monkeypatch):
@@ -255,7 +278,7 @@ def test_overview_says_which_price_update_it_includes(priced, live_server, monke
 
 
 def test_one_broken_card_does_not_end_the_update(monkeypatch):
-    def broken(*card):
+    def broken(*card, check):
         raise RuntimeError("boom")
     monkeypatch.setattr(prices, "fetch", broken)
     prices.start_update([("A", 1), ("A", 2)])
