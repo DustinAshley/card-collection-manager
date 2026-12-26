@@ -13,7 +13,7 @@ edits when you press **Save changes**. You can keep that history on your compute
 push it to a private remote of your own. This repository holds only the app, never
 anyone's collection.
 
-Current version: **0.1.0** (see `VERSION`).
+Current version: **0.2.0** (see `VERSION`).
 
 ## Getting started
 
