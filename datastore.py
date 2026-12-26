@@ -20,6 +20,7 @@ Card edits are written to disk straight away; save_changes() commits whatever
 is pending, with a message built from the audit log entries since the last
 commit.
 """
+from collections import Counter
 from datetime import datetime
 import json
 import os
@@ -358,6 +359,18 @@ def _describe(key):
     return f"{text} ({notes})" if notes else text
 
 
+def _copy_values(collection):
+    """What the user says each kind of copy is worth: {copy key: Counter of
+    "12.50 USD", or "" for an entry without a value}."""
+    values = {}
+    for item in collection or []:
+        if isinstance(item, dict):
+            valued = item.get("value") not in (None, "")
+            text = f"{item['value']} {item.get('currency') or 'USD'}" if valued else ""
+            values.setdefault(_copy_key(item), Counter())[text] += 1
+    return values
+
+
 def describe_collection_change(before, after):
     """'added 1 Near Mint English Normal; removed 2 Mint English Normal', or ''."""
     old, new = _copy_counts(before), _copy_counts(after)
@@ -369,6 +382,17 @@ def describe_collection_change(before, after):
         elif diff < 0:
             removed.append(f"removed {-diff} {_describe(key)}")
     parts = removed + added          # an edited copy reads "removed 1 X; added 1 Y"
+    old_values, new_values = _copy_values(before), _copy_values(after)
+    for key in sorted(new):
+        # Entries that didn't change cancel out, so a removed one isn't
+        # mistaken for one whose value was cleared.
+        gone = old_values.get(key, Counter()) - new_values[key]
+        came = new_values[key] - old_values.get(key, Counter())
+        valued = sorted(text for text in came if text)
+        if valued:
+            parts.append(f"valued {_describe(key)} at {' and '.join(valued)}")
+        if came[""] and any(gone):
+            parts.append(f"cleared the value of {_describe(key)}")
     if not parts and before != after:
         parts.append("edited copy details")
     return "; ".join(parts)
@@ -557,8 +581,11 @@ def _commit_message(entries, changes):
     return f"{subject}\n\n{body}" if body else subject
 
 
-def save_changes():
+def save_changes(note=""):
     """Commit everything pending in the data repository.
+
+    The user's note, if any, is the commit's subject line; the automatic
+    description of the changes then goes in the body.
 
     Returns {"committed": bool, "sha", "message", "cards", "files"}.
     """
@@ -572,6 +599,9 @@ def save_changes():
             return {"committed": False, "message": "Nothing to save.", "cards": 0, "files": 0}
         pending = [e for e in reversed(read_audit(limit=10 ** 9)["entries"]) if not e["saved"]]
         message = _commit_message(pending, changes)
+        note = " ".join(str(note or "").split())
+        if note:
+            message = f"{note}\n\n{message}"
         subject = message.split("\n", 1)[0]
         audit("save", f"Saved changes: {subject}", cards=changes["cards"], files=changes["files"])
         sha = _commit_all(message)

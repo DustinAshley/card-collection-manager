@@ -201,18 +201,14 @@ button {
 }
 
 /* "Overview" link above the sets, with a divider under it. */
-.homeButton {
-    margin-bottom: 8px;
-    position: relative;
+.sidebarHome {
+    flex-shrink: 0;
+    padding: 8px;
+    border-bottom: 1px solid var(--border);
 }
 
-.homeButton::after {
-    content: "";
-    position: absolute;
-    left: 4px;
-    right: 4px;
-    bottom: -5px;
-    border-bottom: 1px solid var(--border);
+.homeButton {
+    margin-bottom: 0;
 }
 
 #sidebarBackdrop {
@@ -2191,6 +2187,42 @@ button:focus-visible {
     color: var(--muted);
 }
 
+/* ---- Price estimates ---- */
+
+.collectionTable .c-val {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.priceBasis {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.priceNote,
+.priceSummary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+}
+
+.priceNote {
+    margin-top: 10px;
+    font-size: 13px;
+}
+
+.priceNote > span {
+    flex: 1 1 240px;
+}
+
+.priceTotal {
+    font-size: 24px;
+    font-weight: 600;
+}
+
 /* Narrow panel: each copy becomes a compact two-line row
      [Condition]  ×2                 [edit][delete]
      English · 1st Edition                                  */
@@ -2244,6 +2276,15 @@ button:focus-visible {
 
     .collectionTable .c-qty::before {
         content: "× ";
+    }
+
+    .collectionTable .c-val {
+        order: 2;
+        margin-left: 12px;
+    }
+
+    .collectionTable .priceBasis {
+        display: none;
     }
 
     .collectionTable .c-act {
@@ -2406,6 +2447,20 @@ button:focus-visible {
     margin-top: 8px;
 }
 
+.loadingPanel {
+    padding: 28px 18px;
+    text-align: center;
+}
+
+.loadingPanel .progress {
+    max-width: 420px;
+    margin: 14px auto 0;
+}
+
+.loadingPanel .progress > div {
+    transition: width 0.3s linear;
+}
+
 /* ================= Modal ================= */
 
 #modalBackdrop {
@@ -2433,7 +2488,8 @@ body.modalOpen #modalBackdrop {
     box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
 }
 
-#importDialog {
+#importDialog,
+#saveDialog {
     width: calc(100% - 32px);
     max-width: 440px;
     padding: 20px;
@@ -2444,15 +2500,18 @@ body.modalOpen #modalBackdrop {
     box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
 }
 
-#importDialog::backdrop {
+#importDialog::backdrop,
+#saveDialog::backdrop {
     background: rgba(0, 0, 0, .6);
 }
 
-#importDialog p {
+#importDialog p,
+#saveDialog p {
     margin-bottom: 14px;
 }
 
 #importDialog h2,
+#saveDialog h2,
 #modal h2 {
     font-size: 17px;
     margin-bottom: 16px;
@@ -2463,6 +2522,35 @@ body.modalOpen #modalBackdrop {
     grid-template-columns: max-content 1fr;
     gap: 10px 14px;
     align-items: center;
+}
+
+.valueField {
+    display: flex;
+    gap: 8px;
+}
+
+.valueField input {
+    flex: 1;
+    min-width: 0;
+}
+
+.fieldHint {
+    grid-column: 2;
+    margin-top: -4px;
+    font-size: 12px;
+}
+
+#saveDialog label {
+    display: block;
+    margin-bottom: 6px;
+}
+
+#saveDialog input {
+    width: 100%;
+}
+
+#saveDialog .fieldHint {
+    margin: 6px 0 0;
 }
 
 .formGrid label {

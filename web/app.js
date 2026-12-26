@@ -19,6 +19,8 @@ let dataInfo = null;         // /api/data: where the collection lives, and its g
 let setViewMode = localStorage.getItem("setViewMode") || "grid";   // "grid", "images" or "list"
 let setSort = localStorage.getItem("setSort") === "release" ? "release" : "name";   // sidebar order
 const lastCardBySet = {};    // remembers the card you came from, to highlight it
+let currentPrices = null;    // the open card's estimates, from /api/prices/<set>/<n>, or { error }
+let priceMarket = localStorage.getItem("priceMarket") === "cardmarket" ? "cardmarket" : "tcgplayer";
 let currentSummary = null;   // the open set page's data, from /api/sets/<set>
 // Set page filters. Everything but the search carries over between sets.
 const setFilter = {
@@ -103,6 +105,7 @@ async function init() {
     document.querySelector(".sidebarSearch .searchIcon").innerHTML = ICONS.search;
 
     document.getElementById("settingsLink").innerHTML = ICONS.settings;
+    document.getElementById("homeLink").innerHTML = `${ICONS.home}<span class="setName">Overview</span>`;
 
     await loadSets();
     await refreshChanges();
@@ -118,10 +121,7 @@ async function loadSets() {
 
     const nav = document.getElementById("sets");
     const selected = nav.querySelector(".setButton.selected")?.dataset.set;
-    nav.innerHTML = `
-        <a class="setButton homeButton" href="#" data-set="">
-            ${ICONS.home}<span class="setName">Overview</span>
-        </a>` + sets.map(set => `
+    nav.innerHTML = sets.map(set => `
         <a class="setButton" href="#${esc(set.name)}" data-set="${esc(set.name)}"
            ${set.released ? `title="Released ${esc(set.released)}"` : ""}>
             <span class="setSymbolSlot">${setSymbol(set.name, "setSymbol")}</span>
@@ -202,10 +202,10 @@ function compareSets(a, b) {
     return setLabel(a.name).localeCompare(setLabel(b.name));
 }
 
-// Puts the set links in setSort order (Overview stays first) and updates the button.
+// Puts the set links in setSort order and updates the button.
 function sortSidebarSets() {
     const nav = document.getElementById("sets");
-    const links = new Map([...nav.querySelectorAll(".setButton[data-set]:not(.homeButton)")]
+    const links = new Map([...nav.querySelectorAll(".setButton")]
         .map(link => [link.dataset.set, link]));
     [...sets].sort(compareSets).forEach(set => {
         const link = links.get(set.name);
@@ -283,12 +283,38 @@ function updateSaveButton() {
         : "Every change is committed to the collection's git repository";
 }
 
-async function saveChanges() {
+// Asks for the commit message before saving. It may be left blank.
+function askSaveMessage() {
     if (saving) return;
+    const what = pending.cards ? plural(pending.cards, "card") : plural(pending.files, "file");
+    const dialog = document.getElementById("saveDialog");
+    dialog.innerHTML = `
+        <form onsubmit="event.preventDefault(); saveChanges(document.getElementById('saveMessage').value)">
+            <h2 id="saveDialogTitle">Save changes to ${what}</h2>
+            <label for="saveMessage">What changed?</label>
+            <input id="saveMessage" type="text" maxlength="200" autocomplete="off" autofocus
+                   placeholder="e.g. Cards from the weekend trade" aria-describedby="saveMessageHint">
+            <p id="saveMessageHint" class="fieldHint muted">Becomes the commit message, with the list of changes below it.
+               Leave it blank for an automatic one.</p>
+            <div class="modalActions">
+                <button type="button" class="btn" onclick="document.getElementById('saveDialog').close()">Cancel</button>
+                <button type="submit" class="btn primary">Save changes</button>
+            </div>
+        </form>`;
+    dialog.showModal();
+}
+
+async function saveChanges(message) {
+    if (saving) return;
+    document.getElementById("saveDialog").close();
     saving = true;
     updateSaveButton();
     try {
-        const response = await fetch("/api/changes/save", { method: "POST" });
+        const response = await fetch("/api/changes/save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message }),
+        });
         const result = await response.json().catch(() => ({}));
         if (response.ok && result.success) {
             showToast(result.committed ? `Saved: ${result.message} (${result.sha})` : "Nothing to save.");
@@ -326,7 +352,9 @@ async function loadCard() {
         const data = await response.json();
         if (isStale()) return;   // the user already moved on
         currentCardData = data;
+        currentPrices = null;
         render();
+        loadPrices();
     } catch (e) {
         if (isStale()) return;
         console.error("loadCard() failed:", e);
@@ -339,6 +367,214 @@ async function loadCard() {
                    The file may be missing or not valid JSON.</p>
             </div>
         `;
+    }
+}
+
+// ---------- Price estimates ----------
+// The server works them out (see prices.py). Totals use only prices already
+// downloaded, so they come with the number of copies they cover.
+
+const MARKETS = {
+    tcgplayer: { label: "TCGplayer", currency: "USD", price: "market price" },
+    cardmarket: { label: "Cardmarket", currency: "EUR", price: "price trend" },
+};
+
+const formatPrice = amount => new Intl.NumberFormat(undefined,
+    { style: "currency", currency: MARKETS[priceMarket].currency }).format(amount);
+
+// Fetches the open card's estimates, then shows them.
+let priceRequest = 0;
+async function loadPrices() {
+    const request = ++priceRequest;
+    currentPrices = null;
+    if (!currentCardData.Collection.length) return;
+    let result;
+    try {
+        const response = await fetch(`/api/prices/${encodeURIComponent(currentSet.name)}/${currentCard}`);
+        result = await response.json();
+        if (!response.ok) result = { error: result.message ?? `HTTP ${response.status}` };
+    } catch (e) {
+        console.error("loadPrices() failed:", e);
+        result = { error: "Couldn't get prices. Restart the server if you just updated the app." };
+    }
+    if (request !== priceRequest || view !== "card" || !currentCardData) return;
+    currentPrices = result;
+    showPrices();
+}
+
+// Fills in the open card's values, leaving its buttons and market select in
+// place so they keep the keyboard focus.
+function showPrices() {
+    const panel = document.querySelector(".collectionPanel");
+    if (!panel) return;
+    panel.querySelectorAll("td.c-val").forEach((cell, index) => { cell.innerHTML = priceCell(index); });
+    const text = panel.querySelector(".priceNote > span");
+    if (text && currentPrices?.copies) {
+        text.innerHTML = priceNoteText();
+    } else {
+        panel.querySelector(".priceNote")?.remove();
+        panel.insertAdjacentHTML("beforeend", priceNote());
+    }
+}
+
+const countCopies = card => card.Collection.reduce((sum, item) => sum + (parseInt(item.quantity) || 0), 0);
+
+// The Value cell of one copy: its worth, and how that was worked out.
+function priceCell(index) {
+    if (!currentPrices) return `<span class="faint">…</span>`;
+    const estimate = currentPrices.copies?.[index]?.[priceMarket];
+    if (estimate?.total === undefined) {
+        return `<span class="faint" title="${esc(estimate?.reason ?? currentPrices.error ?? "No price")}">–</span>`;
+    }
+    if (estimate.manual) {
+        const title = `Your value: ${formatPrice(estimate.each)} each`;
+        return `<span title="${esc(title)}">${formatPrice(estimate.total)}</span><span class="priceBasis">my value</span>`;
+    }
+    const percent = Math.round(estimate.factor * 100);
+    const title = `${MARKETS[priceMarket].label} ${estimate.basis}: ${formatPrice(estimate.price)}`
+        + ` × ${percent}% for its condition = ${formatPrice(estimate.each)} each`;
+    return `<span title="${esc(title)}">≈ ${formatPrice(estimate.total)}</span>
+        <span class="priceBasis">${formatPrice(estimate.price)} × ${percent}%</span>`;
+}
+
+// Under the collection table: the total, which market it's from, and how old.
+function priceNote() {
+    if (!currentPrices) return "";
+    if (currentPrices.error) return `<p class="priceNote muted">${esc(currentPrices.error)}</p>`;
+    return `
+        <div class="priceNote muted">
+            <span>${priceNoteText()}</span>
+            ${marketSelect()}
+        </div>`;
+}
+
+function priceNoteText() {
+    const estimates = currentPrices.copies.map(c => c[priceMarket]);
+    const priced = estimates.filter(e => e.total !== undefined);
+    const total = priced.reduce((sum, e) => sum + e.total, 0);
+    const reasons = [...new Set(estimates.filter(e => e.reason).map(e => e.reason))];
+    const sources = [
+        priced.some(e => !e.manual) ? `the ${MARKETS[priceMarket].price} on ${
+            new Date(currentPrices.fetched * 1000).toLocaleDateString()} scaled by condition` : "",
+        priced.some(e => e.manual) ? "your own values" : "",
+    ].filter(Boolean).join(" and ");
+    return `${priced.length ? `Estimated value <strong>${formatPrice(total)}</strong>, from ${sources}.` : "No estimate."}
+        ${reasons.map(r => `${esc(r)}.`).join(" ")}`;
+}
+
+const marketSelect = () => `
+    <select aria-label="Market to take prices from" onchange="setPriceMarket(this.value)">
+        ${Object.entries(MARKETS).map(([key, m]) =>
+            `<option value="${key}" ${key === priceMarket ? "selected" : ""}>${m.label} (${m.currency})</option>`).join("")}
+    </select>`;
+
+function setPriceMarket(market) {
+    priceMarket = market;
+    localStorage.setItem("priceMarket", market);
+    if (view === "card") showPrices();
+    else loadFromAddress();
+}
+
+// Total estimated value of cards or sets: { total, priced }.
+const sumValue = list => list.reduce((sum, c) => {
+    const value = c.value?.[priceMarket];
+    return { total: sum.total + (value?.total ?? 0), priced: sum.priced + (value?.priced ?? 0) };
+}, { total: 0, priced: 0 });
+
+const valueText = value => value?.priced
+    ? `≈ ${formatPrice(value.total)}` : `<span class="faint">–</span>`;
+
+// The home page's Estimated value panel, with the price update's progress.
+let priceTimer = null;
+let homeValue = null;        // { total, priced, copies } of the open home page
+let homePricesFinished;      // when the last price update those totals include ended, or null
+async function pollPrices() {
+    clearTimeout(priceTimer);
+    let update;
+    try {
+        const response = await fetch("/api/prices");
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        update = (await response.json()).update;
+    } catch (e) {
+        console.error("pollPrices() failed:", e);
+        if (view === "home") schedulePricePoll(4000);
+        return;
+    }
+    if (view !== "home") return;
+    // (undefined: the server is older than this page, and doesn't say)
+    if (!update.running && homePricesFinished !== undefined && (update.finished ?? null) !== homePricesFinished) {
+        openHome();              // an update ended since the totals were added up
+        return;
+    }
+    renderPricePanel(update);
+    if (update.running) schedulePricePoll(1000);
+}
+
+function schedulePricePoll(delay) {
+    clearTimeout(priceTimer);
+    priceTimer = setTimeout(pollPrices, delay);
+}
+
+// Runs every second during an update, so the select and button are only made
+// once: replacing them would drop the keyboard focus and close an open list.
+function renderPricePanel(update) {
+    const panel = document.getElementById("pricePanel");
+    if (!panel || !homeValue) return;
+    const problems = [
+        update.unmatched ? `${plural(update.unmatched, "card")} not found on TCGdex` : "",
+        update.failed ? `${plural(update.failed, "card")} couldn't be downloaded` : "",
+    ].filter(Boolean).join(" · ");
+    if (!panel.firstElementChild) panel.innerHTML = `
+        <div class="priceSummary">
+            <div>
+                <span class="priceTotal">${valueText(homeValue)}</span>
+                <div class="muted">${homeValue.priced} of ${homeValue.copies} copies valued, from market prices scaled by condition and your own values</div>
+            </div>
+            <div class="cacheControls">
+                ${marketSelect()}
+                <button id="priceButton"></button>
+            </div>
+        </div>
+        <div id="priceProgress"></div>`;
+    const button = document.getElementById("priceButton");
+    if (button.dataset.running !== String(update.running)) {
+        button.dataset.running = update.running;
+        button.className = update.running ? "btn" : "btn primary";
+        button.onclick = update.running ? stopPriceUpdate : startPriceUpdate;
+        button.innerHTML = update.running
+            ? `${ICONS.stop}<span>Stop</span>` : `${ICONS.download}<span>Update prices</span>`;
+    }
+    document.getElementById("priceProgress").innerHTML = `
+        ${update.running ? `
+            <div class="progress"><div style="width: ${percentOf(update.done, update.total)}%"></div></div>
+            <p class="muted">Getting prices: ${update.done} / ${update.total} cards</p>` : ""}
+        ${problems ? `<p class="muted">Last update: ${problems}</p>` : ""}`;
+}
+
+async function startPriceUpdate() {
+    try {
+        const response = await fetch("/api/prices/update", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sets: "all" }),
+        });
+        const result = await response.json();
+        if (!result.success) {
+            showToast(result.message ?? "Couldn't update the prices.", true);
+            return;
+        }
+    } catch (e) {
+        showToast("Couldn't update the prices.", true);
+        return;
+    }
+    pollPrices();
+}
+
+async function stopPriceUpdate() {
+    try {
+        await fetch("/api/prices/stop", { method: "POST" });
+    } catch (e) {
+        showToast("Couldn't stop the update.", true);
     }
 }
 
@@ -405,19 +641,60 @@ async function openHome() {
     document.getElementById("setTitle").textContent = "Collection";
     document.title = "Collection Viewer";
     if (!sets.length && await showStartHere()) return;
+    const stopLoading = showOverviewProgress();
     try {
         const response = await fetch("/api/overview");
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (view !== "home") return;
+        homePricesFinished = data.prices_finished;
         renderHome(data.sets);
         pollCache();
+        pollPrices();
     } catch (e) {
         console.error("openHome() failed:", e);
         document.getElementById("viewer").innerHTML = `
             <div class="panel emptyState"><h2>Couldn't load the overview</h2>
             <p class="muted">Restart the server if you just updated the app.</p></div>`;
+    } finally {
+        stopLoading();
     }
+}
+
+// Shows how far the server has got with reading the cards, until the returned
+// function is called. The first time after a while can take several seconds.
+function showOverviewProgress() {
+    const viewer = document.getElementById("viewer");
+    let timer = null, stopped = false;
+    const update = async () => {
+        let progress = { done: 0, total: 0 };
+        try {
+            const response = await fetch("/api/overview/progress");
+            if (response.ok) progress = await response.json();
+        } catch (e) { /* the overview request reports a server that's gone */ }
+        if (stopped || view !== "home") return;
+        if (!viewer.querySelector(".loadingPanel .progress")) {
+            viewer.innerHTML = `
+                <div class="panel loadingPanel">
+                    <p class="muted">Loading your collection…</p>
+                    <div class="progress" role="progressbar" aria-label="Loading your collection"><div style="width: 0"></div></div>
+                </div>`;
+        }
+        if (progress.total) {
+            const percent = percentOf(progress.done, progress.total);
+            viewer.querySelector(".loadingPanel p").textContent =
+                `Reading your collection: ${progress.done.toLocaleString()} / ${progress.total.toLocaleString()} cards`;
+            viewer.querySelector(".progress").setAttribute("aria-valuenow", percent);
+            viewer.querySelector(".progress > div").style.width = `${percent}%`;
+        }
+        timer = setTimeout(update, 300);
+    };
+    // Another page's content stays up for a moment, so a quick load doesn't
+    // flash. An open home page being refreshed stays until it's replaced.
+    if (!document.getElementById("pricePanel")) {
+        timer = setTimeout(update, viewer.querySelector(".loadingPanel") ? 200 : 1000);
+    }
+    return () => { stopped = true; clearTimeout(timer); };
 }
 
 // With no sets to show: a pointer to Settings (no collection yet) or to Set
@@ -475,6 +752,7 @@ function renderHome(setTotals) {
     const changed = setTotals.reduce((n, s) => n + s.changed, 0);
     const versionTotals = sumCounts(setTotals, "versions");
     const languageTotals = sumCounts(setTotals, "languages");
+    homeValue = { ...sumValue(setTotals), copies };
     const versions = orderedKeys(versionTotals, VERSION_ORDER);
     const languages = orderedKeys(languageTotals, LANGUAGE_ORDER);
     const percent = percentOf(owned, cards);
@@ -496,6 +774,7 @@ function renderHome(setTotals) {
                 </td>
                 <td class="num">${p}%</td>
                 <td class="num copiesCell">${s.copies || `<span class="faint">–</span>`}</td>
+                <td class="num">${valueText(s.value?.[priceMarket])}</td>
                 ${versions.map(v => `<td class="num hideNarrow">${s.versions[v]
                     ? `<span class="vcard ${versionClass(v)}">${s.versions[v]}</span>`
                     : `<span class="faint">–</span>`}</td>`).join("")}
@@ -525,6 +804,9 @@ function renderHome(setTotals) {
             ${changed ? stat("Uncommitted", `<span class="dot"></span>${changed}`, "statChanged") : ""}
         </div>
 
+        <h2 class="sectionTitle">Estimated value</h2>
+        <div id="pricePanel" class="panel"></div>
+
         <h2 class="sectionTitle">Sets</h2>
         <div class="panel setListPanel">
             <div class="tableScroll">
@@ -535,6 +817,7 @@ function renderHome(setTotals) {
                             <th>Owned</th>
                             <th class="num">%</th>
                             <th class="num">Copies</th>
+                            <th class="num">Value</th>
                             ${versions.map(v => `<th class="num hideNarrow"><span class="vcard ${versionClass(v)} swatch"></span>${esc(optionLabel("version", v))}</th>`).join("")}
                             <th class="hideNarrow">Languages</th>
                         </tr>
@@ -1461,7 +1744,7 @@ function goToSearch(text, force = false) {
 // Jump to the search box with "/" from anywhere but a text field.
 document.addEventListener("keydown", e => {
     if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || isModalOpen()
-            || document.querySelector("dialog[open]")
+            || isDialogOpen()
             || e.target.closest("input, select, textarea")) return;
     e.preventDefault();
     toggleSidebar(true);
@@ -1739,6 +2022,7 @@ function renderSetPage(summary) {
     const owned = cards.filter(c => c.copies > 0).length;
     const copies = cards.reduce((sum, c) => sum + (c.copies || 0), 0);
     const changedCount = cards.filter(c => c.changed).length;
+    const value = sumValue(cards);
     const percent = cards.length ? Math.round(owned / cards.length * 100) : 0;
 
     // Copies per version across the set, in display order.
@@ -1790,6 +2074,7 @@ function renderSetPage(summary) {
             ${stat("Complete", `${percent}%`)}
             ${isSearch ? stat("Sets", setCount) : ""}
             ${stat("Copies", copies)}
+            ${value.priced ? stat(`Est. value (${value.priced} of ${copies} priced)`, valueText(value)) : ""}
             ${versions.map(v => stat(
                 `<span class="vcard ${versionClass(v)} swatch"></span>${esc(optionLabel("version", v))}`,
                 versionTotals[v])).join("")}
@@ -2334,6 +2619,7 @@ function renderSetList(summary, versions) {
                 ${showSet ? `<td class="setCell">${esc(setLabel(setName))}</td>` : ""}
                 <td class="hideNarrow">${esc(c.rarity ?? "")}</td>
                 <td class="num copiesCell">${c.copies || `<span class="faint">–</span>`}</td>
+                <td class="num">${valueText(c.value?.[priceMarket])}</td>
                 ${versionCells}
             </tr>`;
     }).join("");
@@ -2349,6 +2635,7 @@ function renderSetList(summary, versions) {
                             ${showSet ? `<th>Set</th>` : ""}
                             <th class="hideNarrow">Rarity</th>
                             <th class="num">Copies</th>
+                            <th class="num">Value</th>
                             ${versions.map(v => `<th class="num hideNarrow"><span class="vcard ${versionClass(v)} swatch"></span>${esc(optionLabel("version", v))}</th>`).join("")}
                         </tr>
                     </thead>
@@ -2364,7 +2651,7 @@ function render() {
     const card = currentCardData;
     const d = card.Details;
     const isPokemon = d.supertype === "Pokemon";
-    const totalCopies = card.Collection.reduce((sum, item) => sum + (parseInt(item.quantity) || 0), 0);
+    const totalCopies = countCopies(card);
 
     document.title = `${card.Name} · ${setLabel(currentSet.name)} #${currentCard}`;
 
@@ -2427,6 +2714,7 @@ function renderCollection(card, totalCopies) {
                     <span class="vcard ${versionClass(item.version)} swatch"></span>${esc(optionLabel("version", item.version))}
                     ${item.notes ? `<span class="note">${esc(item.notes)}</span>` : ""}
                 </td>
+                <td class="c-val">${priceCell(index)}</td>
                 <td class="c-act actions">
                     <button class="iconBtn" title="Edit" aria-label="Edit" onclick="editCollectionEntry(${index})">${ICONS.edit}</button>
                     <button class="iconBtn danger" title="Delete" aria-label="Delete" onclick="removeCollectionEntry(${index})">${ICONS.trash}</button>
@@ -2442,6 +2730,7 @@ function renderCollection(card, totalCopies) {
                             <th class="num">Qty</th>
                             <th>Language</th>
                             <th>Version</th>
+                            <th>Value</th>
                             <th class="actions"><span class="visuallyHidden">Actions</span></th>
                         </tr>
                     </thead>
@@ -2457,6 +2746,7 @@ function renderCollection(card, totalCopies) {
                 <button class="btn primary" onclick="addCollectionEntry()">${ICONS.plus}<span>Add copy</span></button>
             </div>
             ${body}
+            ${card.Collection.length ? priceNote() : ""}
         </section>
     `;
 }
@@ -2568,6 +2858,7 @@ document.addEventListener("keydown", e => {
         if (e.key === "Escape") closeModal();
         return;
     }
+    if (isDialogOpen()) return;     // it closes itself on Escape
     if (e.key === "Escape") {
         toggleSidebar(false);
         return;
@@ -2610,6 +2901,7 @@ function addCollectionEntry() {
     document.getElementById("quantity").value = 1;
     setSelectValue("language", "English");
     setSelectValue("version", "Normal");
+    setValueFields({});
     openModal("Add copy");
 }
 
@@ -2620,11 +2912,24 @@ function editCollectionEntry(index) {
     document.getElementById("quantity").value = item.quantity;
     setSelectValue("language", item.language);
     setSelectValue("version", item.version);
+    setValueFields(item);
     openModal("Edit copy");
+}
+
+// The user's own value of a copy; its currency starts as the chosen market's.
+function setValueFields(item) {
+    document.getElementById("copyValue").value = item.value ?? "";
+    const valued = (item.value ?? "") !== "";      // 0 is a value too
+    setSelectValue("copyCurrency", valued ? item.currency ?? "USD" : MARKETS[priceMarket].currency);
 }
 
 function isModalOpen() {
     return document.body.classList.contains("modalOpen");
+}
+
+// Whether a <dialog> (save, import) is open.
+function isDialogOpen() {
+    return document.querySelector("dialog[open]") !== null;
 }
 
 function openModal(title) {
@@ -2643,12 +2948,24 @@ function saveCollectionEntry() {
         showToast("Quantity must be at least 1.", true);
         return;
     }
+    const valueInput = document.getElementById("copyValue");
+    if (valueInput.validity.badInput || valueInput.valueAsNumber < 0) {
+        showToast("My value must be a price, or blank.", true);
+        return;
+    }
     const item = {
         condition: document.getElementById("condition").value,
         quantity: String(quantity),   // stored as a string, like the rest of the data
         language: document.getElementById("language").value,
         version: document.getElementById("version").value
     };
+    if (valueInput.value !== "") {
+        item.value = valueInput.valueAsNumber.toFixed(2);
+        item.currency = document.getElementById("copyCurrency").value;
+    } else if (editingIndex !== null) {
+        delete currentCardData.Collection[editingIndex].value;       // cleared
+        delete currentCardData.Collection[editingIndex].currency;
+    }
     if (editingIndex === null) {
         currentCardData.Collection.push(item);
     } else {
@@ -2677,6 +2994,11 @@ function removeCollectionEntry(index) {
 }
 
 async function saveCard() {
+    const saved = `${currentSet.name}/${currentCard}`;
+    // Prices match copies by position, so any already on their way no longer fit.
+    // They're asked for again once the last save is done.
+    const request = ++priceRequest;
+    currentPrices = null;
     try {
         const response = await fetch("/save", {
             method: "POST",
@@ -2690,6 +3012,7 @@ async function saveCard() {
         const result = await response.json().catch(() => ({}));
         if (response.ok && result.success) {
             showToast("Saved");
+            if (request === priceRequest && view === "card" && saved === `${currentSet.name}/${currentCard}`) loadPrices();
             refreshChanges();   // the card is now uncommitted: show its yellow dots
         } else {
             showToast(result.message ?? "Save failed.", true);

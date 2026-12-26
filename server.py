@@ -5,10 +5,11 @@ the collection data, see datastore.py) at "/data/", plus:
 
     GET  /api/sets          sets with their card counts and release dates
     GET  /api/overview      collection totals per set (for the home page)
+    GET  /api/overview/progress  how many cards that has read so far
     GET  /api/sets/<set>    per-card summary of one set (for the set page)
     GET  /api/search?q=...  cards in any set whose name or number matches
     GET  /api/changes       card files with uncommitted changes (git status)
-    POST /api/changes/save  commit every pending change to the data repository
+    POST /api/changes/save  {"message": ...} (optional): commit every pending change
     GET  /api/data          where the collection data lives, and its git status
     POST /api/data/init     {"path": ...}: create a new collection there and use it
     POST /api/data/connect  {"path": ...}: use an existing collection
@@ -24,15 +25,21 @@ the collection data, see datastore.py) at "/data/", plus:
     GET  /api/import        progress of the running or last set import
     POST /api/import        {"sets": [TCGdex set ids]}: add sets, with nothing owned
     POST /api/import/stop   stop the import after the sets already finished
+    GET  /api/prices        the markets, condition factors and price update progress
+    GET  /api/prices/<set>/<n>  estimated value of each copy of a card
+    POST /api/prices/update {"sets": [...] | "all"}: download owned cards' prices
+    POST /api/prices/stop   stop the running price update
     POST /save              write a card's JSON back to disk (and log it in the audit log)
 
 Usage:  py server.py [--host 127.0.0.1] [--port 8000] [--log-level DEBUG|INFO|WARNING]
         then open http://localhost:8000/
 Picture downloads are logged at DEBUG, which is the default.
 """
+from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote, parse_qs
 import argparse
+import itertools
 import json
 import logging
 import os
@@ -40,6 +47,7 @@ import unicodedata
 
 import datastore
 import importer
+import prices
 import tcgdex
 
 PORT = 8000
@@ -72,6 +80,8 @@ class CardHandler(SimpleHTTPRequestHandler):
                 self.send_json(404, {"message": "Unknown set"})
             else:
                 self.send_json(200, summary)
+        elif url_path == "/api/overview/progress":
+            self.send_json(200, _overview_progress)
         elif url_path == "/api/overview":
             self.send_json(200, overview())
         elif url_path == "/api/search":
@@ -90,6 +100,11 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(200, datastore.status())
         elif url_path == "/api/audit":
             self.send_audit(parse_qs(url.query))
+        elif url_path == "/api/prices":
+            self.send_json(200, {"markets": prices.MARKETS, "factors": prices.CONDITION_FACTORS,
+                                 "update": prices.state()})
+        elif url_path.startswith("/api/prices/"):
+            self.send_prices(unquote(url_path[len("/api/prices/"):]))
         elif url_path.startswith("/api/image/"):
             size = parse_qs(url.query).get("size", ["high"])[0]
             self.send_image(unquote(url_path[len("/api/image/"):]), size)
@@ -120,6 +135,14 @@ class CardHandler(SimpleHTTPRequestHandler):
             tcgdex.stop_prefetch()
             self.send_json(200, {"success": True})
             return
+        if self.path == "/api/prices/update":
+            self.start_price_update()
+            return
+        if self.path == "/api/prices/stop":
+            self.discard_body()
+            prices.stop()
+            self.send_json(200, {"success": True})
+            return
         if self.path == "/api/import":
             self.start_import()
             return
@@ -132,7 +155,6 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.change_data_folder(self.path.rsplit("/", 1)[1])
             return
         if self.path == "/api/changes/save":
-            self.discard_body()
             self.save_changes()
             return
         if self.path != "/save":
@@ -204,9 +226,11 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"success": True, "data": info})
 
     def save_changes(self):
-        """POST /api/changes/save: commit everything pending in the data repository."""
+        """POST /api/changes/save, {"message": ...} (optional): commit everything
+        pending in the data repository."""
+        note = self.read_json_body().get("message")
         try:
-            result = datastore.save_changes()
+            result = datastore.save_changes(note if isinstance(note, str) else "")
         except datastore.NotConfigured as e:
             self.send_json(409, {"success": False, "message": str(e)})
         except datastore.GitError as e:
@@ -269,6 +293,31 @@ class CardHandler(SimpleHTTPRequestHandler):
             self.send_json(502, {"message": str(e)})
             return
         self.send_file(path, "image/webp")
+
+    def send_prices(self, card_path):
+        """/api/prices/<set>/<n>: 404 when the card isn't on TCGdex, 502 if offline."""
+        set_name, _, number = card_path.partition("/")
+        if set_name not in set_names() or not number.isdecimal():
+            self.send_json(400, {"message": "Expected /api/prices/<set>/<number>"})
+            return
+        try:
+            collection = read_collection(set_name, int(number))
+            self.send_json(200, prices.card_estimates(set_name, int(number), collection))
+        except tcgdex.NoImage as e:
+            self.send_json(404, {"message": f"No prices: {e}"})
+        except tcgdex.Unavailable as e:
+            self.send_json(502, {"message": str(e)})
+
+    def start_price_update(self):
+        wanted = self.read_json_body().get("sets", "all")
+        names = [n for n in set_names() if wanted == "all" or (isinstance(wanted, list) and n in wanted)]
+        cards = cards_to_price(names)
+        if not cards:
+            self.send_json(400, {"success": False, "message": "No owned cards need a market price."})
+        elif prices.start_update(cards):
+            self.send_json(200, {"success": True})
+        else:
+            self.send_json(409, {"success": False, "message": "A price update is already running."})
 
     def send_symbol(self, set_name):
         """/api/symbol/<set>: the set's symbol (.png); 404 if it has none, 502 if offline."""
@@ -353,6 +402,23 @@ def card_count(name):
     )
 
 
+def read_collection(set_name, number):
+    """The card file's Collection; empty if the file is missing or unreadable."""
+    try:
+        with open(os.path.join(datastore.game_dir(), set_name, f"{number}.json"), encoding="utf8") as f:
+            return json.load(f).get("Collection", [])
+    except (OSError, ValueError):
+        return []
+
+
+def cards_to_price(names):
+    """(set name, card number) of every card in these sets with an owned copy
+    the user hasn't valued."""
+    return [(name, number) for name in names for number in range(1, card_count(name) + 1)
+            if any(prices.quantity_of(item) and prices.manual_value(item) is None
+                   for item in read_collection(name, number))]
+
+
 def list_sets():
     """Sets from sets.json, each with its card count and TCGdex release date (or None)."""
     return [{"name": name, "count": card_count(name), "released": tcgdex.release_date(name)}
@@ -380,6 +446,7 @@ def set_summary(name):
             cards.append(entry)
             continue
         entry.update(summarize_card(data))
+        entry["value"] = prices.cached_value(name, number, entry["collection"])
         cards.append(entry)
     return {"name": name, "cards": cards}
 
@@ -422,28 +489,69 @@ def summarize_card(data):
     }
 
 
+# Opening a file Windows hasn't seen lately takes several ms (antivirus checks it
+# first), which adds up over thousands of cards. It's mostly waiting, so what
+# reads every card does several at once.
+READERS = 8
+
+_overview_progress = {"done": 0, "total": 0}     # cards read by the latest overview()
+
+
+def read_summary(card):
+    """summarize_card of a (set name, card number), or None if it's unreadable."""
+    name, number = card
+    try:
+        with open(os.path.join(datastore.game_dir(), name, f"{number}.json"), encoding="utf8") as f:
+            return summarize_card(json.load(f))
+    except (OSError, ValueError):
+        return None
+
+
+def read_valued(card):
+    """(summary, value) of a card, or (None, None)."""
+    summary = read_summary(card)
+    return (summary, prices.cached_value(*card, summary["collection"])) if summary else (None, None)
+
+
 def overview():
-    """Totals per set: cards, owned, copies, and copies by version and language."""
+    """Totals per set: cards, owned, copies, and copies by version and language.
+
+    "prices_finished" is when the last price update ended (None if none has, or
+    one is running), as of before the totals were added up: if /api/prices
+    gives another time, these values are out of date.
+    """
+    global _overview_progress
+    prices_finished = prices.state().get("finished")
     changes = datastore.changed_cards()["changes"]
+    counts = {name: card_count(name) for name in set_names()}
+    progress = _overview_progress = {"done": 0, "total": sum(counts.values())}
+    cards = [(name, number) for name, count in counts.items() for number in range(1, count + 1)]
     result = []
-    for name in set_names():
-        totals = {"name": name, "cards": 0, "owned": 0, "copies": 0, "unreadable": 0,
-                  "versions": {}, "languages": {}, "changed": len(changes.get(name, []))}
-        for number in range(1, card_count(name) + 1):
-            totals["cards"] += 1
-            try:
-                with open(os.path.join(datastore.game_dir(), name, f"{number}.json"), encoding="utf8") as f:
-                    card = summarize_card(json.load(f))
-            except (OSError, ValueError):
-                totals["unreadable"] += 1
-                continue
-            totals["copies"] += card["copies"]
-            totals["owned"] += card["copies"] > 0
-            for field in ("versions", "languages"):
-                for key, count in card[field].items():
-                    totals[field][key] = totals[field].get(key, 0) + count
-        result.append(totals)
-    return {"sets": result}
+    with ThreadPoolExecutor(READERS) as pool:
+        read = pool.map(read_valued, cards)
+        for name, count in counts.items():
+            result.append(set_totals(name, count, changes, read, progress))
+    return {"sets": result, "prices_finished": prices_finished}
+
+
+def set_totals(name, count, changes, read, progress):
+    """One set's entry in overview(), from the next count items of read."""
+    totals = {"name": name, "cards": 0, "owned": 0, "copies": 0, "unreadable": 0,
+              "versions": {}, "languages": {}, "changed": len(changes.get(name, [])),
+              "value": prices.empty_value()}
+    for card, value in itertools.islice(read, count):
+        totals["cards"] += 1
+        progress["done"] += 1
+        if card is None:
+            totals["unreadable"] += 1
+            continue
+        totals["copies"] += card["copies"]
+        prices.add_value(totals["value"], value)
+        totals["owned"] += card["copies"] > 0
+        for field in ("versions", "languages"):
+            for key, count in card[field].items():
+                totals[field][key] = totals[field].get(key, 0) + count
+    return totals
 
 
 def fold(text):
@@ -464,19 +572,18 @@ def search(query):
     if not q:
         return {"query": query, "cards": []}
     changes = datastore.changed_cards()["changes"]
+    everything = [(name, card) for name in set_names() for card in range(1, card_count(name) + 1)]
+    with ThreadPoolExecutor(READERS) as pool:
+        summaries = list(pool.map(read_summary, everything))
     cards = []
-    for name in set_names():
-        changed = set(changes.get(name, []))
-        for card in range(1, card_count(name) + 1):
-            try:
-                with open(os.path.join(datastore.game_dir(), name, f"{card}.json"), encoding="utf8") as f:
-                    summary = summarize_card(json.load(f))
-            except (OSError, ValueError):
-                continue     # unreadable files can't match a name; the set page lists them
-            if (q in fold(summary["name"])
-                    or number == str(card)
-                    or (number and number == fold(summary["number"]))):
-                cards.append({"set": name, "card": card, "changed": card in changed, **summary})
+    for (name, card), summary in zip(everything, summaries):
+        if summary is None:
+            continue     # unreadable files can't match a name; the set page lists them
+        if (q in fold(summary["name"])
+                or number == str(card)
+                or (number and number == fold(summary["number"]))):
+            cards.append({"set": name, "card": card, "changed": card in changes.get(name, []), **summary,
+                          "value": prices.cached_value(name, card, summary["collection"])})
     return {"query": query, "cards": cards}
 
 

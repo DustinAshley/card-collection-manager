@@ -11,6 +11,9 @@
 # Release zips, uploaded to GitHub releases
 /releases/
 
+# Prompts and saved pages for Claude
+/prompts/
+
 # Scratch space
 /tmp/
 

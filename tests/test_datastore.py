@@ -62,7 +62,7 @@ def no_collection(monkeypatch):
 
 def test_the_app_runs_empty_without_a_collection(no_collection, live_server):
     assert live_server.get("/api/sets").json() == []
-    assert live_server.get("/api/overview").json() == {"sets": []}
+    assert live_server.get("/api/overview").json() == {"sets": [], "prices_finished": None}
     assert live_server.get("/api/search?q=pikachu").json()["cards"] == []
     assert live_server.get("/api/changes").json() == {"available": False, "changes": {}, "cards": 0, "files": 0}
     assert live_server.get("/api/audit").json() == {"entries": [], "total": 0, "pending": 0}
@@ -318,6 +318,44 @@ def test_save_changes_commits_everything_pending(tracked, live_server):
     assert log["entries"][0]["summary"] == "Saved changes: Update 3 cards in Base Set, Jungle"
     assert live_server.get("/api/changes").json()["cards"] == 0
     assert live_server.get("/api/data").json()["git"]["head"]["subject"] == "Update 3 cards in Base Set, Jungle"
+
+
+def test_save_changes_uses_the_users_message(tracked, live_server):
+    live_server.post("/save", {"set": "Jungle", "card": 1, "data": card("Jungle 1", 1, [copy(1)])})
+    response = live_server.post("/api/changes/save", {"message": "  #1 “Pokémon” trade\n -m haul "}).json()
+    assert response["message"] == "#1 “Pokémon” trade -m haul"
+    message = subprocess.run(["git", "log", "-1", "--format=%B"], cwd=tracked, capture_output=True).stdout.decode("utf8")
+    subject, _, body = message.partition("\n\n")
+    assert subject == response["message"]
+    assert body.startswith("Update 1 card in Jungle\n\n- Jungle #1")
+    assert datastore.read_audit()["entries"][0]["summary"] == f"Saved changes: {subject}"
+
+
+@pytest.mark.parametrize("message", ["", "  ", None, 5])
+def test_save_changes_without_a_usable_message(tracked, live_server, message):
+    live_server.post("/save", {"set": "Jungle", "card": 1, "data": card("Jungle 1", 1, [copy(1)])})
+    assert live_server.post("/api/changes/save", {"message": message}).json()["message"] == "Update 1 card in Jungle"
+
+
+def test_value_changes_are_described():
+    plain, valued = [copy(1)], [copy(1, value="12.50", currency="EUR")]
+    describe = datastore.describe_collection_change
+    assert describe(plain, valued) == "valued Near Mint English Normal at 12.50 EUR"
+    assert describe(valued, plain) == "cleared the value of Near Mint English Normal"
+    assert describe([], valued) == "added 1 Near Mint English Normal; valued Near Mint English Normal at 12.50 EUR"
+    assert describe(valued, []) == "removed 1 Near Mint English Normal"
+
+
+def test_removing_a_copy_is_not_described_as_a_value_change():
+    plain, valued, other = copy(1), copy(1, value="12.50"), copy(1, value="5.00")
+    describe = datastore.describe_collection_change
+    removed = "removed 1 Near Mint English Normal"
+    assert describe([valued, plain], [plain]) == removed
+    assert describe([plain, valued], [valued]) == removed
+    assert describe([valued, other], [other]) == removed
+    # One of several alike edited: only its change is described.
+    assert describe([valued, other], [valued, plain]) == "cleared the value of Near Mint English Normal"
+    assert describe([valued, plain], [valued, other]) == "valued Near Mint English Normal at 5.00 USD"
 
 
 def test_save_changes_with_nothing_pending(tracked):

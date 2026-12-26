@@ -6,7 +6,9 @@ reach the real network.
 """
 import io
 import os
+import threading
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -99,6 +101,28 @@ def test_set_index_reads_the_disk_cache_without_downloading(neo):
 def test_set_index_without_fetch_is_none_when_not_cached(neo):
     assert tcgdex.set_index("neo1", fetch=False) is None
     assert neo.requests == []
+
+
+def test_cached_set_lists_do_not_wait_for_a_download(neo, monkeypatch):
+    tcgdex.set_index("neo1")
+    neo.add_set("base1", [(4, "Charizard")])
+    real, started, release = tcgdex._fetch, threading.Event(), threading.Event()
+
+    def slow(*args):
+        started.set()
+        assert release.wait(10)
+        return real(*args)
+    monkeypatch.setattr(tcgdex, "_fetch", slow)
+    with ThreadPoolExecutor(4) as pool:
+        try:
+            downloads = [pool.submit(tcgdex.set_index, "base1") for _ in range(2)]
+            assert started.wait(5)
+            assert pool.submit(tcgdex.set_index, "neo1").result(timeout=3)
+            assert pool.submit(tcgdex.set_index, "base1", fetch=False).result(timeout=3) is None
+        finally:
+            release.set()
+        assert all(len(d.result(timeout=5)) == 1 for d in downloads)
+    assert neo.requests.count(f"{tcgdex.API}/sets/base1") == 1       # the second one waited for the first
 
 
 def test_set_index_passes_on_download_errors(neo):
