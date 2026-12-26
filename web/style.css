@@ -201,18 +201,14 @@ button {
 }
 
 /* "Overview" link above the sets, with a divider under it. */
-.homeButton {
-    margin-bottom: 8px;
-    position: relative;
+.sidebarHome {
+    flex-shrink: 0;
+    padding: 8px;
+    border-bottom: 1px solid var(--border);
 }
 
-.homeButton::after {
-    content: "";
-    position: absolute;
-    left: 4px;
-    right: 4px;
-    bottom: -5px;
-    border-bottom: 1px solid var(--border);
+.homeButton {
+    margin-bottom: 0;
 }
 
 #sidebarBackdrop {

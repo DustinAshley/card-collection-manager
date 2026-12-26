@@ -33,6 +33,10 @@
                     onkeydown="onGlobalSearchKey(event, this)"
                 >
             </div>
+            <!-- Outside the list of sets, so it doesn't scroll away with them. -->
+            <div class="sidebarHome">
+                <a id="homeLink" class="setButton homeButton" href="#" data-set="" onclick="toggleSidebar(false)"></a>
+            </div>
             <nav id="sets" aria-label="Sets"></nav>
         </aside>
         <div id="sidebarBackdrop" onclick="toggleSidebar(false)"></div>

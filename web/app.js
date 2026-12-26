@@ -105,6 +105,7 @@ async function init() {
     document.querySelector(".sidebarSearch .searchIcon").innerHTML = ICONS.search;
 
     document.getElementById("settingsLink").innerHTML = ICONS.settings;
+    document.getElementById("homeLink").innerHTML = `${ICONS.home}<span class="setName">Overview</span>`;
 
     await loadSets();
     await refreshChanges();
@@ -120,10 +121,7 @@ async function loadSets() {
 
     const nav = document.getElementById("sets");
     const selected = nav.querySelector(".setButton.selected")?.dataset.set;
-    nav.innerHTML = `
-        <a class="setButton homeButton" href="#" data-set="">
-            ${ICONS.home}<span class="setName">Overview</span>
-        </a>` + sets.map(set => `
+    nav.innerHTML = sets.map(set => `
         <a class="setButton" href="#${esc(set.name)}" data-set="${esc(set.name)}"
            ${set.released ? `title="Released ${esc(set.released)}"` : ""}>
             <span class="setSymbolSlot">${setSymbol(set.name, "setSymbol")}</span>
@@ -204,10 +202,10 @@ function compareSets(a, b) {
     return setLabel(a.name).localeCompare(setLabel(b.name));
 }
 
-// Puts the set links in setSort order (Overview stays first) and updates the button.
+// Puts the set links in setSort order and updates the button.
 function sortSidebarSets() {
     const nav = document.getElementById("sets");
-    const links = new Map([...nav.querySelectorAll(".setButton[data-set]:not(.homeButton)")]
+    const links = new Map([...nav.querySelectorAll(".setButton")]
         .map(link => [link.dataset.set, link]));
     [...sets].sort(compareSets).forEach(set => {
         const link = links.get(set.name);
