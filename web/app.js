@@ -384,7 +384,7 @@ const MARKETS = {
 const formatPrice = amount => new Intl.NumberFormat(undefined,
     { style: "currency", currency: MARKETS[priceMarket].currency }).format(amount);
 
-// Fetches the open card's estimates, then redraws its collection panel.
+// Fetches the open card's estimates, then shows them.
 let priceRequest = 0;
 async function loadPrices() {
     const request = ++priceRequest;
@@ -401,8 +401,22 @@ async function loadPrices() {
     }
     if (request !== priceRequest || view !== "card" || !currentCardData) return;
     currentPrices = result;
+    showPrices();
+}
+
+// Fills in the open card's values, leaving its buttons and market select in
+// place so they keep the keyboard focus.
+function showPrices() {
     const panel = document.querySelector(".collectionPanel");
-    if (panel) panel.outerHTML = renderCollection(currentCardData, countCopies(currentCardData));
+    if (!panel) return;
+    panel.querySelectorAll("td.c-val").forEach((cell, index) => { cell.innerHTML = priceCell(index); });
+    const text = panel.querySelector(".priceNote > span");
+    if (text && currentPrices?.copies) {
+        text.innerHTML = priceNoteText();
+    } else {
+        panel.querySelector(".priceNote")?.remove();
+        panel.insertAdjacentHTML("beforeend", priceNote());
+    }
 }
 
 const countCopies = card => card.Collection.reduce((sum, item) => sum + (parseInt(item.quantity) || 0), 0);
@@ -429,6 +443,14 @@ function priceCell(index) {
 function priceNote() {
     if (!currentPrices) return "";
     if (currentPrices.error) return `<p class="priceNote muted">${esc(currentPrices.error)}</p>`;
+    return `
+        <div class="priceNote muted">
+            <span>${priceNoteText()}</span>
+            ${marketSelect()}
+        </div>`;
+}
+
+function priceNoteText() {
     const estimates = currentPrices.copies.map(c => c[priceMarket]);
     const priced = estimates.filter(e => e.total !== undefined);
     const total = priced.reduce((sum, e) => sum + e.total, 0);
@@ -438,12 +460,8 @@ function priceNote() {
             new Date(currentPrices.fetched * 1000).toLocaleDateString()} scaled by condition` : "",
         priced.some(e => e.manual) ? "your own values" : "",
     ].filter(Boolean).join(" and ");
-    return `
-        <div class="priceNote muted">
-            <span>${priced.length ? `Estimated value <strong>${formatPrice(total)}</strong>, from ${sources}.` : "No estimate."}
-                ${reasons.map(r => `${esc(r)}.`).join(" ")}</span>
-            ${marketSelect()}
-        </div>`;
+    return `${priced.length ? `Estimated value <strong>${formatPrice(total)}</strong>, from ${sources}.` : "No estimate."}
+        ${reasons.map(r => `${esc(r)}.`).join(" ")}`;
 }
 
 const marketSelect = () => `
@@ -455,7 +473,7 @@ const marketSelect = () => `
 function setPriceMarket(market) {
     priceMarket = market;
     localStorage.setItem("priceMarket", market);
-    if (view === "card") render();
+    if (view === "card") showPrices();
     else loadFromAddress();
 }
 
@@ -499,6 +517,8 @@ function schedulePricePoll(delay) {
     priceTimer = setTimeout(pollPrices, delay);
 }
 
+// Runs every second during an update, so the select and button are only made
+// once: replacing them would drop the keyboard focus and close an open list.
 function renderPricePanel(update) {
     const panel = document.getElementById("pricePanel");
     if (!panel || !homeValue) return;
@@ -506,7 +526,7 @@ function renderPricePanel(update) {
         update.unmatched ? `${plural(update.unmatched, "card")} not found on TCGdex` : "",
         update.failed ? `${plural(update.failed, "card")} couldn't be downloaded` : "",
     ].filter(Boolean).join(" · ");
-    panel.innerHTML = `
+    if (!panel.firstElementChild) panel.innerHTML = `
         <div class="priceSummary">
             <div>
                 <span class="priceTotal">${valueText(homeValue)}</span>
@@ -514,11 +534,19 @@ function renderPricePanel(update) {
             </div>
             <div class="cacheControls">
                 ${marketSelect()}
-                ${update.running
-                    ? `<button class="btn" onclick="stopPriceUpdate()">${ICONS.stop}<span>Stop</span></button>`
-                    : `<button class="btn primary" onclick="startPriceUpdate()">${ICONS.download}<span>Update prices</span></button>`}
+                <button id="priceButton"></button>
             </div>
         </div>
+        <div id="priceProgress"></div>`;
+    const button = document.getElementById("priceButton");
+    if (button.dataset.running !== String(update.running)) {
+        button.dataset.running = update.running;
+        button.className = update.running ? "btn" : "btn primary";
+        button.onclick = update.running ? stopPriceUpdate : startPriceUpdate;
+        button.innerHTML = update.running
+            ? `${ICONS.stop}<span>Stop</span>` : `${ICONS.download}<span>Update prices</span>`;
+    }
+    document.getElementById("priceProgress").innerHTML = `
         ${update.running ? `
             <div class="progress"><div style="width: ${percentOf(update.done, update.total)}%"></div></div>
             <p class="muted">Getting prices: ${update.done} / ${update.total} cards</p>` : ""}

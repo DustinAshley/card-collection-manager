@@ -266,7 +266,8 @@ matters most.
   German. Japanese copies get no estimate.
 - **Your own value**, entered as **My value** when adding or editing a copy, replaces the
   estimate and isn't scaled by condition. It counts only while the market with the same
-  currency is chosen, since the app has no exchange rates.
+  currency is chosen, since the app has no exchange rates. A card whose copies all have
+  one isn't looked up.
 - A copy without a matching price shows "–" with the reason, and isn't in the totals. Totals say how
   many copies they cover.
 - Prices are cached under `cache/tcgdex/prices/`. A card page refreshes prices over a day

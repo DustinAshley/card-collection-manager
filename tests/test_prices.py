@@ -287,7 +287,7 @@ def test_one_broken_card_does_not_end_the_update(monkeypatch):
 
 def test_unreadable_card_files_have_no_copies(priced, sandbox):
     sandbox.write_card("Neo_Genesis", 4, "{not json")
-    assert server.owned_cards(["Neo_Genesis"]) == [("Neo_Genesis", 1), ("Neo_Genesis", 3)]
+    assert server.cards_to_price(["Neo_Genesis"]) == [("Neo_Genesis", 1), ("Neo_Genesis", 3)]
 
 
 # ---------- The user's own values ----------
@@ -304,6 +304,21 @@ def test_own_value_replaces_the_estimate_in_its_currency():
     assert prices.estimate(NEO, mine, "cardmarket") == {"manual": True, "each": 12.5, "total": 25.0}
     assert "EUR" in prices.estimate(NEO, mine, "tcgplayer")["reason"]
     assert prices.estimate(None, copy(value="4"), "tcgplayer")["total"] == 4     # USD unless it says otherwise
+
+
+def test_fully_valued_cards_are_not_looked_up(priced, sandbox, live_server):
+    valued = copy(1, value="5.00", currency="USD")
+    sandbox.write_card("Neo_Genesis", 1, card("Ampharos", 1, [valued, copy(1, value=0, currency="EUR")]))
+    sandbox.write_card("Neo_Genesis", 3, card("Missingno", 3, [valued, copy(0)]))
+    priced.offline = True
+    body = live_server.get("/api/prices/Neo_Genesis/1").json()
+    assert body["fetched"] is None
+    assert body["copies"][0]["tcgplayer"]["total"] == 5 and body["copies"][1]["cardmarket"]["total"] == 0
+    assert live_server.post("/api/prices/update", {"sets": "all"}).status == 400
+    assert priced.requests == []
+
+    sandbox.write_card("Neo_Genesis", 1, card("Ampharos", 1, [valued, copy(1)]))
+    assert server.cards_to_price(["Neo_Genesis"]) == [("Neo_Genesis", 1)]
 
 
 def test_own_values_count_without_market_prices(priced, sandbox, live_server):

@@ -306,9 +306,9 @@ class CardHandler(SimpleHTTPRequestHandler):
     def start_price_update(self):
         wanted = self.read_json_body().get("sets", "all")
         names = [n for n in set_names() if wanted == "all" or (isinstance(wanted, list) and n in wanted)]
-        cards = owned_cards(names)
+        cards = cards_to_price(names)
         if not cards:
-            self.send_json(400, {"success": False, "message": "No owned cards to price."})
+            self.send_json(400, {"success": False, "message": "No owned cards need a market price."})
         elif prices.start_update(cards):
             self.send_json(200, {"success": True})
         else:
@@ -406,10 +406,12 @@ def read_collection(set_name, number):
         return []
 
 
-def owned_cards(names):
-    """(set name, card number) of every card in these sets with a copy owned."""
+def cards_to_price(names):
+    """(set name, card number) of every card in these sets with an owned copy
+    the user hasn't valued."""
     return [(name, number) for name in names for number in range(1, card_count(name) + 1)
-            if any(prices.quantity_of(item) for item in read_collection(name, number))]
+            if any(prices.quantity_of(item) and prices.manual_value(item) is None
+                   for item in read_collection(name, number))]
 
 
 def list_sets():

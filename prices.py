@@ -241,16 +241,19 @@ def estimate(record, item, market, set_name="", missing="No prices downloaded ye
 def card_estimates(set_name, card_number, collection):
     """Every entry's worth on every market, in the collection's order.
 
-    Without market prices this raises like fetch, unless the user has valued a
-    copy: then "fetched" is None and the other copies say what went wrong.
+    Market prices are only fetched if a copy needs one. Without them this
+    raises like fetch, unless the user has valued a copy: then "fetched" is
+    None and the other copies say what went wrong.
     """
     record, missing = None, ""
-    try:
-        record = fetch(set_name, card_number)
-    except (tcgdex.NoImage, tcgdex.Unavailable) as e:
-        if all(manual_value(item) is None for item in collection):
-            raise
-        missing = f"No market price: {e}"
+    unvalued = [item for item in collection if manual_value(item) is None]
+    if unvalued:
+        try:
+            record = fetch(set_name, card_number)
+        except (tcgdex.NoImage, tcgdex.Unavailable) as e:
+            if len(unvalued) == len(collection):
+                raise
+            missing = f"No market price: {e}"
     return {
         "fetched": record and record["fetched"],
         "copies": [{market: estimate(record, item, market, set_name, missing) for market in MARKETS}

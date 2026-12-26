@@ -45,7 +45,8 @@ SYMBOL_DIR = os.path.join(CACHE_DIR, "symbols")
 
 log = logging.getLogger("tcgdex")
 
-_index_lock = threading.Lock()
+_index_lock = threading.Lock()   # for _indexes and its files; never held while downloading
+_index_download = threading.Lock()   # one set list at a time
 _indexes = {}                    # set id -> {number key: card}
 _download_slots = threading.Semaphore(WORKERS)
 
@@ -153,28 +154,41 @@ def set_index(set_id, fetch=True):
 
     Returns None when fetch is False and the set list isn't cached yet.
     """
-    with _index_lock:
-        if set_id in _indexes:
-            return _indexes[set_id]
-        path = _index_path(set_id)
-        try:
-            with open(path, encoding="utf8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            if not fetch:
-                return None
-            started = time.time()
-            raw = _fetch(f"{API}/sets/{set_id}")
-            try:
-                data = json.loads(raw)
-            except ValueError as e:
-                raise Unavailable(f"TCGdex sent an unreadable answer: {e}")
-            _write_atomic(path, raw)
-            log.debug("cached set list %s: %d cards, %.1f KB in %.2fs",
-                      set_id, len(data.get("cards", [])), len(raw) / 1024, time.time() - started)
-        index = {card_key(c.get("localId")): c for c in data.get("cards", [])}
-        _indexes[set_id] = index
+    index = _cached_index(set_id)
+    if index is not None or not fetch:
         return index
+    with _index_download:
+        index = _cached_index(set_id)      # another request may have fetched it while we waited
+        if index is not None:
+            return index
+        started = time.time()
+        raw = _fetch(f"{API}/sets/{set_id}")
+        try:
+            data = json.loads(raw)
+        except ValueError as e:
+            raise Unavailable(f"TCGdex sent an unreadable answer: {e}")
+        with _index_lock:
+            _write_atomic(_index_path(set_id), raw)
+            index = _indexes[set_id] = _by_number(data)
+        log.debug("cached set list %s: %d cards, %.1f KB in %.2fs",
+                  set_id, len(data.get("cards", [])), len(raw) / 1024, time.time() - started)
+        return index
+
+
+def _by_number(data):
+    return {card_key(c.get("localId")): c for c in data.get("cards", [])}
+
+
+def _cached_index(set_id):
+    """The set's cards from memory or disk, or None. Never waits for a download."""
+    with _index_lock:
+        if set_id not in _indexes:
+            try:
+                with open(_index_path(set_id), encoding="utf8") as f:
+                    _indexes[set_id] = _by_number(json.load(f))
+            except (OSError, ValueError):
+                return None
+        return _indexes[set_id]
 
 
 def refresh_set(set_id):
