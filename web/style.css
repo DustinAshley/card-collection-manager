@@ -2451,6 +2451,20 @@ button:focus-visible {
     margin-top: 8px;
 }
 
+.loadingPanel {
+    padding: 28px 18px;
+    text-align: center;
+}
+
+.loadingPanel .progress {
+    max-width: 420px;
+    margin: 14px auto 0;
+}
+
+.loadingPanel .progress > div {
+    transition: width 0.3s linear;
+}
+
 /* ================= Modal ================= */
 
 #modalBackdrop {

@@ -5,6 +5,9 @@ either faked (fake_tcgdex) or stubbed at the tcgdex.image_file level.
 """
 import json
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 import pytest
@@ -146,6 +149,32 @@ def test_api_set_summary_unknown_set_is_404(collection, live_server):
     response = live_server.get("/api/sets/Nope")
     assert response.status == 404
     assert response.json() == {"message": "Unknown set"}
+
+
+def test_overview_reports_its_progress(sandbox, live_server, monkeypatch):
+    sandbox.write_sets(["Jungle"])
+    for number in range(1, 4):
+        sandbox.write_card("Jungle", number, card(f"Card {number}", number, [copy(1)]))
+    reading, release, real = threading.Event(), threading.Event(), server.read_valued
+
+    def pause_at_last(item):
+        if item[1] == 3:
+            reading.set()
+            assert release.wait(10)
+        return real(item)
+    monkeypatch.setattr(server, "read_valued", pause_at_last)
+    with ThreadPoolExecutor(1) as pool:
+        overview = pool.submit(live_server.get, "/api/overview")
+        try:
+            assert reading.wait(5)
+            deadline = time.time() + 5
+            while (progress := live_server.get("/api/overview/progress").json())["done"] < 2 and time.time() < deadline:
+                time.sleep(0.01)
+            assert progress == {"done": 2, "total": 3}
+        finally:
+            release.set()
+        assert overview.result(timeout=5).json()["sets"][0]["owned"] == 3
+    assert live_server.get("/api/overview/progress").json() == {"done": 3, "total": 3}
 
 
 def test_api_overview_totals_each_set(collection, live_server):

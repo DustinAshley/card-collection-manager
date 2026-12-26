@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Collection Viewer</title>
         <!-- ?v= forces browsers to fetch fresh copies; bump it when these files change. -->
-        <link rel="stylesheet" href="style.css?v=29">
+        <link rel="stylesheet" href="style.css?v=30">
     </head>
     <body>
         <aside id="sidebar">
@@ -62,7 +62,9 @@
                 </div>
             </header>
 
-            <main id="viewer"></main>
+            <main id="viewer">
+                <div class="panel loadingPanel"><p class="muted">Loading your collection…</p></div>
+            </main>
         </div>
 
         <div id="modalBackdrop" onclick="if (event.target === this) closeModal()">
@@ -120,6 +122,6 @@
 
         <div id="toast" role="status"></div>
         <div id="tooltip" role="tooltip"></div>
-        <script src="app.js?v=31"></script>
+        <script src="app.js?v=32"></script>
     </body>
 </html>

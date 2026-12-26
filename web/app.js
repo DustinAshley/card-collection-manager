@@ -643,6 +643,7 @@ async function openHome() {
     document.getElementById("setTitle").textContent = "Collection";
     document.title = "Collection Viewer";
     if (!sets.length && await showStartHere()) return;
+    const stopLoading = showOverviewProgress();
     try {
         const response = await fetch("/api/overview");
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -657,7 +658,45 @@ async function openHome() {
         document.getElementById("viewer").innerHTML = `
             <div class="panel emptyState"><h2>Couldn't load the overview</h2>
             <p class="muted">Restart the server if you just updated the app.</p></div>`;
+    } finally {
+        stopLoading();
     }
+}
+
+// Shows how far the server has got with reading the cards, until the returned
+// function is called. The first time after a while can take several seconds.
+function showOverviewProgress() {
+    const viewer = document.getElementById("viewer");
+    let timer = null, stopped = false;
+    const update = async () => {
+        let progress = { done: 0, total: 0 };
+        try {
+            const response = await fetch("/api/overview/progress");
+            if (response.ok) progress = await response.json();
+        } catch (e) { /* the overview request reports a server that's gone */ }
+        if (stopped || view !== "home") return;
+        if (!viewer.querySelector(".loadingPanel .progress")) {
+            viewer.innerHTML = `
+                <div class="panel loadingPanel">
+                    <p class="muted">Loading your collection…</p>
+                    <div class="progress" role="progressbar" aria-label="Loading your collection"><div style="width: 0"></div></div>
+                </div>`;
+        }
+        if (progress.total) {
+            const percent = percentOf(progress.done, progress.total);
+            viewer.querySelector(".loadingPanel p").textContent =
+                `Reading your collection: ${progress.done.toLocaleString()} / ${progress.total.toLocaleString()} cards`;
+            viewer.querySelector(".progress").setAttribute("aria-valuenow", percent);
+            viewer.querySelector(".progress > div").style.width = `${percent}%`;
+        }
+        timer = setTimeout(update, 300);
+    };
+    // Another page's content stays up for a moment, so a quick load doesn't
+    // flash. An open home page being refreshed stays until it's replaced.
+    if (!document.getElementById("pricePanel")) {
+        timer = setTimeout(update, viewer.querySelector(".loadingPanel") ? 200 : 1000);
+    }
+    return () => { stopped = true; clearTimeout(timer); };
 }
 
 // With no sets to show: a pointer to Settings (no collection yet) or to Set

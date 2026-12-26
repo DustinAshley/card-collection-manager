@@ -5,6 +5,7 @@ the collection data, see datastore.py) at "/data/", plus:
 
     GET  /api/sets          sets with their card counts and release dates
     GET  /api/overview      collection totals per set (for the home page)
+    GET  /api/overview/progress  how many cards that has read so far
     GET  /api/sets/<set>    per-card summary of one set (for the set page)
     GET  /api/search?q=...  cards in any set whose name or number matches
     GET  /api/changes       card files with uncommitted changes (git status)
@@ -34,9 +35,11 @@ Usage:  py server.py [--host 127.0.0.1] [--port 8000] [--log-level DEBUG|INFO|WA
         then open http://localhost:8000/
 Picture downloads are logged at DEBUG, which is the default.
 """
+from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote, parse_qs
 import argparse
+import itertools
 import json
 import logging
 import os
@@ -77,6 +80,8 @@ class CardHandler(SimpleHTTPRequestHandler):
                 self.send_json(404, {"message": "Unknown set"})
             else:
                 self.send_json(200, summary)
+        elif url_path == "/api/overview/progress":
+            self.send_json(200, _overview_progress)
         elif url_path == "/api/overview":
             self.send_json(200, overview())
         elif url_path == "/api/search":
@@ -484,6 +489,30 @@ def summarize_card(data):
     }
 
 
+# Opening a file Windows hasn't seen lately takes several ms (antivirus checks it
+# first), which adds up over thousands of cards. It's mostly waiting, so what
+# reads every card does several at once.
+READERS = 8
+
+_overview_progress = {"done": 0, "total": 0}     # cards read by the latest overview()
+
+
+def read_summary(card):
+    """summarize_card of a (set name, card number), or None if it's unreadable."""
+    name, number = card
+    try:
+        with open(os.path.join(datastore.game_dir(), name, f"{number}.json"), encoding="utf8") as f:
+            return summarize_card(json.load(f))
+    except (OSError, ValueError):
+        return None
+
+
+def read_valued(card):
+    """(summary, value) of a card, or (None, None)."""
+    summary = read_summary(card)
+    return (summary, prices.cached_value(*card, summary["collection"])) if summary else (None, None)
+
+
 def overview():
     """Totals per set: cards, owned, copies, and copies by version and language.
 
@@ -491,29 +520,38 @@ def overview():
     one is running), as of before the totals were added up: if /api/prices
     gives another time, these values are out of date.
     """
+    global _overview_progress
     prices_finished = prices.state().get("finished")
     changes = datastore.changed_cards()["changes"]
+    counts = {name: card_count(name) for name in set_names()}
+    progress = _overview_progress = {"done": 0, "total": sum(counts.values())}
+    cards = [(name, number) for name, count in counts.items() for number in range(1, count + 1)]
     result = []
-    for name in set_names():
-        totals = {"name": name, "cards": 0, "owned": 0, "copies": 0, "unreadable": 0,
-                  "versions": {}, "languages": {}, "changed": len(changes.get(name, [])),
-                  "value": prices.empty_value()}
-        for number in range(1, card_count(name) + 1):
-            totals["cards"] += 1
-            try:
-                with open(os.path.join(datastore.game_dir(), name, f"{number}.json"), encoding="utf8") as f:
-                    card = summarize_card(json.load(f))
-            except (OSError, ValueError):
-                totals["unreadable"] += 1
-                continue
-            totals["copies"] += card["copies"]
-            prices.add_value(totals["value"], prices.cached_value(name, number, card["collection"]))
-            totals["owned"] += card["copies"] > 0
-            for field in ("versions", "languages"):
-                for key, count in card[field].items():
-                    totals[field][key] = totals[field].get(key, 0) + count
-        result.append(totals)
+    with ThreadPoolExecutor(READERS) as pool:
+        read = pool.map(read_valued, cards)
+        for name, count in counts.items():
+            result.append(set_totals(name, count, changes, read, progress))
     return {"sets": result, "prices_finished": prices_finished}
+
+
+def set_totals(name, count, changes, read, progress):
+    """One set's entry in overview(), from the next count items of read."""
+    totals = {"name": name, "cards": 0, "owned": 0, "copies": 0, "unreadable": 0,
+              "versions": {}, "languages": {}, "changed": len(changes.get(name, [])),
+              "value": prices.empty_value()}
+    for card, value in itertools.islice(read, count):
+        totals["cards"] += 1
+        progress["done"] += 1
+        if card is None:
+            totals["unreadable"] += 1
+            continue
+        totals["copies"] += card["copies"]
+        prices.add_value(totals["value"], value)
+        totals["owned"] += card["copies"] > 0
+        for field in ("versions", "languages"):
+            for key, count in card[field].items():
+                totals[field][key] = totals[field].get(key, 0) + count
+    return totals
 
 
 def fold(text):
@@ -534,20 +572,18 @@ def search(query):
     if not q:
         return {"query": query, "cards": []}
     changes = datastore.changed_cards()["changes"]
+    everything = [(name, card) for name in set_names() for card in range(1, card_count(name) + 1)]
+    with ThreadPoolExecutor(READERS) as pool:
+        summaries = list(pool.map(read_summary, everything))
     cards = []
-    for name in set_names():
-        changed = set(changes.get(name, []))
-        for card in range(1, card_count(name) + 1):
-            try:
-                with open(os.path.join(datastore.game_dir(), name, f"{card}.json"), encoding="utf8") as f:
-                    summary = summarize_card(json.load(f))
-            except (OSError, ValueError):
-                continue     # unreadable files can't match a name; the set page lists them
-            if (q in fold(summary["name"])
-                    or number == str(card)
-                    or (number and number == fold(summary["number"]))):
-                cards.append({"set": name, "card": card, "changed": card in changed, **summary,
-                              "value": prices.cached_value(name, card, summary["collection"])})
+    for (name, card), summary in zip(everything, summaries):
+        if summary is None:
+            continue     # unreadable files can't match a name; the set page lists them
+        if (q in fold(summary["name"])
+                or number == str(card)
+                or (number and number == fold(summary["number"]))):
+            cards.append({"set": name, "card": card, "changed": card in changes.get(name, []), **summary,
+                          "value": prices.cached_value(name, card, summary["collection"])})
     return {"query": query, "cards": cards}
 
 

@@ -148,6 +148,8 @@ Use `py server.py --log-level INFO` to hide those lines.
   search and **Released after** / **Released before** year filters (*after 2003* starts at
   2004). Sets you already have are checked and locked; check others, press **Import**, and confirm. The new sets
   appear in the sidebar as they finish, with no copies owned. See [Adding a set](#adding-a-set).
+- The home page reads every card file, which can take a few seconds the first time after a
+  while, when Windows checks each file again. It shows how far it's got.
 - Grid tiles show the card's number, rarity and set, e.g. *#10 · Rare · Base Set*.
 - On a card, move between cards with the **‹** / **›** buttons or the **←** / **→**
   arrow keys, or type a number into the card box and press **Enter**. **All … cards**
